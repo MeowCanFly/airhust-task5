@@ -8,12 +8,12 @@ AirHust 2026 梯队任务第五关。四人小队协作完成无人机综合任�
 ```
 ├── AGENTS.md                  # Agent 工作规则（全仓库生效）
 ├── docs/
-│   ├── interfaces.md          # 节点间接口契约（草案，改动需评审）
+│   ├── interfaces.md          # 节点间接口契约（草案，改动先开 issue 通报）
 │   ├── upstream-README.md     # 原始关卡说明
 │   └── 第五关任务书.pdf
 ├── src/
 │   ├── airhust_complete_mission/  # 地图与仿真包（上游资产，仅集成负责人可改）
-│   ├── mission_msgs/              # 共享消息定义（改动需评审）
+│   ├── mission_msgs/              # 共享消息定义（改动先开 issue 通报）
 │   ├── perception_pointcloud/     # 点云
 │   ├── perception_vision/         # 视觉
 │   ├── planning_avoidance/        # 避障
@@ -49,8 +49,8 @@ roslaunch mission_control bringup.launch seed:=42 gui:=false
 1. 每个任务对应一个 GitHub issue，指定一名负责人。Agent 的每次会话对着一个 issue 干活。
 2. 从 `main` 拉短生命周期分支，命名 `feat/<包名>-<功能>` 或 `fix/<包名>-<问题>`。
 3. 只改自己负责的包。跨包需求先在 issue 里提出。
-4. 改动 `mission_msgs`、`docs/interfaces.md`、地图包属于接口变更，必须走接口评审 issue 并由相关包负责人 review。
-5. 提 PR 关联 issue（`Closes #xx`），按模板写明验证方式。CI 编译通过 + CODEOWNERS review 通过后才能合并。
+4. 改动 `mission_msgs`、`docs/interfaces.md`、地图包属于接口变更，先开接口评审 issue 并 @ 受影响的负责人，随后直接提 PR，不必等批复。
+5. 提 PR 关联 issue（`Closes #xx`），按模板写明验证方式。CI 编译通过后，本人或自己的 Agent 即可 squash 合并（`gh pr merge --squash --delete-branch`）。CODEOWNERS 的 review 请求只起通知作用。
 6. `main` 分支保护，禁止直接 push，禁止 force push。
 7. 每个人在自己独立的 clone 或 git worktree 里运行 Agent，避免两个 Agent 写同一个工作目录。
 
