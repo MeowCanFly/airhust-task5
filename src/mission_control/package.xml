@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>mission_control</name>
+  <version>0.1.0</version>
+  <description>任务状态机与集成</description>
+  <maintainer email="airhust@todo.todo">airhust-task5</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+  <depend>rospy</depend>
+  <depend>geometry_msgs</depend>
+  <depend>mavros_msgs</depend>
+  <depend>mission_msgs</depend>
+  <depend>std_msgs</depend>
+</package>

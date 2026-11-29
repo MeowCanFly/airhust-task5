@@ -1,0 +1,48 @@
+# AGENTS.md — 仓库级 Agent 工作规则
+
+本仓库由 4 名队员和各自的编码 Agent 共同维护。任何 Agent 在本仓库工作时必须遵守以下规则。各包内的 AGENTS.md 与本文件叠加生效。
+
+## 项目环境
+
+- ROS1 Noetic + PX4 SITL + Gazebo，catkin 工作区，仓库根目录即工作区根
+- 功能包全部在 `src/` 下，构建与运行只在 Linux（原生或 WSL）进行
+- 任务规则见 `docs/第五关任务书.pdf`，节点接口契约见 `docs/interfaces.md`
+
+## 构建与验证
+
+```bash
+source ~/airhust_tutorial2026_ws/devel/setup.bash   # 提供 px4 / simulation / mavros
+ln -sf /opt/ros/noetic/share/catkin/cmake/toplevel.cmake src/CMakeLists.txt  # 仅首次
+catkin_make
+source devel/setup.bash
+# 仿真冒烟（需本机 PX4 SITL 环境）
+roslaunch mission_control bringup.launch seed:=42 gui:=false
+```
+
+提交前必须通过 `catkin_make`。无法在本机运行仿真时，用 rosbag 回放或 mock publisher 验证，并在 PR 中如实写明验证程度。
+
+## 硬性约束
+
+1. 只修改自己负责的包。包与方向的对应关系见下表，负责人账号见 `.github/CODEOWNERS`。
+2. `src/airhust_complete_mission`、`src/mission_msgs`、`docs/interfaces.md`、`.github/`、根 `AGENTS.md` 是共享资产。改动前先在 issue 中提出，经集成负责人和相关包负责人同意后再动手。
+3. 节点间只通过 `docs/interfaces.md` 登记的 topic/service 通信。禁止跨包 import 其他包的 Python 模块，禁止直接读取其他包源码中的常量。
+4. 禁止 force push，禁止直接向 `main` 提交。所有改动走分支 + PR，分支命名 `feat/<包名>-<功能>` 或 `fix/<包名>-<问题>`。
+5. 单次改动保持在一个功能点内。需要大改时先拆成多个 issue，分多个 PR 提交。
+6. 不得修改 `.gitignore` 来提交模型权重、构建产物或 rosbag 大文件。
+
+## 提交规范
+
+- commit message 格式 `<type>(<scope>): <描述>`，type 取 feat / fix / docs / refactor / test / chore，scope 用包名
+- PR 描述关联 issue（`Closes #xx`），并按 PR 模板写明验证方式
+- Agent 生成的改动由运行它的人负责，开 PR 前本人先过一遍 diff
+
+## 包与方向
+
+| 包 | 方向 | 职责 |
+| --- | --- | --- |
+| perception_pointcloud | 点云 | 点云处理，输出障碍物信息 |
+| perception_vision | 视觉 | 二维码/图片识别，门/环检测 |
+| planning_avoidance | 避障 | 人工势场避障，输出 mavros 控制指令 |
+| mission_control | 集成 | 任务状态机、bringup、多 seed 集成测试 |
+| airhust_complete_mission | 上游 | 地图与仿真，仅集成负责人维护 |
+| mission_msgs | 共享 | 消息定义，改动需接口评审 |

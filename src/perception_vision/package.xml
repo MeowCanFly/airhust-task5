@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>perception_vision</name>
+  <version>0.1.0</version>
+  <description>视觉：二维码/图片识别与门/环检测</description>
+  <maintainer email="airhust@todo.todo">airhust-task5</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+  <depend>rospy</depend>
+  <depend>sensor_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>mission_msgs</depend>
+</package>

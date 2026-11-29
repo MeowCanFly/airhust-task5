@@ -1,0 +1,15 @@
+# 路径 -> 负责人。PR 触碰对应路径时自动请求 review。
+# 把 TODO 占位账号换成队员真实 GitHub 用户名后生效（无效账号会被 GitHub 忽略）。
+
+# 共享资产：集成负责人
+/src/airhust_complete_mission/ @MeowCanFly
+/src/mission_msgs/ @MeowCanFly
+/docs/interfaces.md @MeowCanFly
+/.github/ @MeowCanFly
+/AGENTS.md @MeowCanFly
+
+# 各功能包：对应方向负责人
+/src/perception_pointcloud/ @TODO-pointcloud-owner
+/src/perception_vision/ @TODO-vision-owner
+/src/planning_avoidance/ @TODO-avoidance-owner
+/src/mission_control/ @MeowCanFly

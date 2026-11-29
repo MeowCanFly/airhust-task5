@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>mission_msgs</name>
+  <version>0.1.0</version>
+  <description>第五关共享消息定义（改动需接口评审，见 docs/interfaces.md）</description>
+  <maintainer email="airhust@todo.todo">airhust-task5</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+  <build_depend>message_generation</build_depend>
+  <depend>std_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <exec_depend>message_runtime</exec_depend>
+</package>
