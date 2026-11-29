@@ -24,7 +24,7 @@ roslaunch mission_control bringup.launch seed:=42 gui:=false
 ## 硬性约束
 
 1. 只修改自己负责的包。包与方向的对应关系见下表，负责人账号见 `.github/CODEOWNERS`。
-2. `src/airhust_complete_mission`、`src/mission_msgs`、`docs/interfaces.md`、`.github/`、根 `AGENTS.md` 是共享资产。改动前先在 issue 中提出，经集成负责人和相关包负责人同意后再动手。
+2. `src/airhust_complete_mission`、`src/mission_msgs`、`docs/interfaces.md`、`.github/`、根 `AGENTS.md` 是共享资产。改动前先开 issue 说明改动并 @ 受影响的负责人，然后可以直接动手提 PR，不必等批复。合入后在 issue 里通知全队。
 3. 节点间只通过 `docs/interfaces.md` 登记的 topic/service 通信。禁止跨包 import 其他包的 Python 模块，禁止直接读取其他包源码中的常量。
 4. 禁止 force push，禁止直接向 `main` 提交。所有改动走分支 + PR，分支命名 `feat/<包名>-<功能>` 或 `fix/<包名>-<问题>`。
 5. 单次改动保持在一个功能点内。需要大改时先拆成多个 issue，分多个 PR 提交。
@@ -35,6 +35,7 @@ roslaunch mission_control bringup.launch seed:=42 gui:=false
 - commit message 格式 `<type>(<scope>): <描述>`，type 取 feat / fix / docs / refactor / test / chore，scope 用包名
 - PR 描述关联 issue（`Closes #xx`），并按 PR 模板写明验证方式
 - Agent 生成的改动由运行它的人负责，开 PR 前本人先过一遍 diff
+- CI（build）通过后，本人或自己的 Agent 可以直接 squash 合并自己的 PR（`gh pr merge --squash --delete-branch`），无需他人审批。CI 失败先修复再合并，禁止绕过检查
 
 ## 包与方向
 
