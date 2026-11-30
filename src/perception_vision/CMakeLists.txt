@@ -33,4 +33,6 @@ install(DIRECTORY launch/
 
 if(CATKIN_ENABLE_TESTING)
   catkin_add_nosetests(test)
+  find_package(rostest REQUIRED)
+  add_rostest(test/qr_node.test)
 endif()

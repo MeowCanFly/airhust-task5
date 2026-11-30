@@ -34,4 +34,4 @@ catkin_make run_tests_perception_vision
 catkin_test_results
 ```
 
-测试覆盖三类任务二维码解码、像素中心投影、图像轴方向和无效四元数。
+测试覆盖三类任务二维码解码、像素中心投影、图像轴方向、无效四元数，以及 ROS 节点的标签输出、map 定位和图像超时清空。
