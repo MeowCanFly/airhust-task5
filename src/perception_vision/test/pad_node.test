@@ -1,0 +1,15 @@
+<launch>
+  <node pkg="perception_vision" type="vision_node.py" name="perception_vision_pad_test" output="screen">
+    <param name="image_topic" value="/test/pad_image_raw"/>
+    <param name="camera_info_topic" value="/test/pad_camera_info"/>
+    <param name="pose_topic" value="/test/pad_pose"/>
+    <param name="result_topic" value="/test/pad_recognitions"/>
+    <param name="pad_enabled" value="true"/>
+    <param name="pad_model_path" value="$(find perception_vision)/models/pad-yolo26n.onnx"/>
+    <param name="pad_confidence" value="0.5"/>
+    <param name="pad_device" value="cpu"/>
+    <rosparam param="camera_translation">[0.0, 0.0, -0.1]</rosparam>
+    <rosparam param="camera_rpy">[0.0, 1.5708, 0.0]</rosparam>
+  </node>
+  <test test-name="pad_node_integration" pkg="perception_vision" type="pad_node.py" time-limit="120"/>
+</launch>

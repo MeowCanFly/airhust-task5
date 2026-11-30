@@ -35,6 +35,17 @@ class VisionNode:
         self.ground_z = float(rospy.get_param("~ground_z", 0.0))
         self.image_timeout = float(rospy.get_param("~image_timeout", 0.5))
         self.pose_timeout = float(rospy.get_param("~pose_timeout", 0.5))
+        self.pad_detector = None
+        pad_enabled = bool(rospy.get_param("~pad_enabled", False))
+        if pad_enabled:
+            from detectors.pad import PadDetector
+
+            self.pad_detector = PadDetector(
+                model_path=rospy.get_param("~pad_model_path", ""),
+                confidence=float(rospy.get_param("~pad_confidence", 0.5)),
+                device=rospy.get_param("~pad_device", "cpu"),
+                imgsz=int(rospy.get_param("~pad_imgsz", 640)),
+            )
         process_rate = float(rospy.get_param("~process_rate", 5.0))
         if process_rate <= 0:
             raise ValueError("process_rate must be positive")
@@ -65,7 +76,7 @@ class VisionNode:
             queue_size=1,
         )
         self.timer = rospy.Timer(rospy.Duration(1.0 / process_rate), self.process)
-        rospy.loginfo("QR vision node ready, output=%s", result_topic)
+        rospy.loginfo("Vision node ready, output=%s, pad_enabled=%s", result_topic, pad_enabled)
 
     def image_cb(self, msg):
         self.latest_image = msg
@@ -99,17 +110,32 @@ class VisionNode:
             self.result_pub.publish(output)
             return
         if self.camera_info is None or self.latest_pose is None:
-            rospy.logwarn_throttle(5.0, "QR detection is waiting for CameraInfo and MAVROS pose")
+            rospy.logwarn_throttle(5.0, "Vision detection is waiting for CameraInfo and MAVROS pose")
             self.result_pub.publish(output)
             return
         if not self.is_fresh(self.latest_pose.header.stamp, now, self.pose_timeout):
-            rospy.logwarn_throttle(5.0, "QR detection is ignoring a stale MAVROS pose")
+            rospy.logwarn_throttle(5.0, "Vision detection is ignoring a stale MAVROS pose")
             self.result_pub.publish(output)
             return
 
         try:
             frame = self.bridge.imgmsg_to_cv2(image_msg, desired_encoding="bgr8")
-            detections = self.qr_detector.detect(frame)
+            candidates = []
+            for detection in self.qr_detector.detect(frame):
+                text = detection.text.strip()
+                if text not in self.allowed_qr_text:
+                    rospy.logwarn_throttle(5.0, "Ignoring unexpected QR content: %s", text)
+                    continue
+                candidates.append(("qr:" + text, 1.0, detection.center))
+
+            if self.pad_detector is not None:
+                for detection in self.pad_detector.detect(frame):
+                    candidates.append((
+                        "pad:" + detection.label,
+                        detection.confidence,
+                        detection.center,
+                    ))
+
             pose = self.latest_pose.pose
             drone_position = [pose.position.x, pose.position.y, pose.position.z]
             drone_quaternion = [
@@ -119,13 +145,9 @@ class VisionNode:
                 pose.orientation.w,
             ]
             results = {}
-            for detection in detections:
-                text = detection.text.strip()
-                if text not in self.allowed_qr_text:
-                    rospy.logwarn_throttle(5.0, "Ignoring unexpected QR content: %s", text)
-                    continue
+            for label, confidence, center in candidates:
                 point = pixel_to_map(
-                    detection.center,
+                    center,
                     self.camera_info.K,
                     drone_position,
                     drone_quaternion,
@@ -138,24 +160,25 @@ class VisionNode:
 
                 result = RecognitionResult()
                 result.header = output.header
-                result.label = "qr:" + text
-                result.confidence = 1.0
+                result.label = label
+                result.confidence = confidence
                 result.pose.position.x = point[0]
                 result.pose.position.y = point[1]
                 result.pose.position.z = point[2]
                 result.pose.orientation.w = 1.0
-                results[result.label] = result
+                if label not in results or confidence > results[label].confidence:
+                    results[label] = result
                 rospy.loginfo_throttle(
                     1.0,
-                    "QR %s at map (%.2f, %.2f, %.2f)",
-                    text,
+                    "%s at map (%.2f, %.2f, %.2f)",
+                    label,
                     point[0],
                     point[1],
                     point[2],
                 )
             output.results = list(results.values())
-        except (CvBridgeError, cv2.error, TypeError, ValueError) as error:
-            rospy.logwarn_throttle(5.0, "QR processing failed: %s", error)
+        except (CvBridgeError, cv2.error, RuntimeError, TypeError, ValueError) as error:
+            rospy.logwarn_throttle(5.0, "Vision processing failed: %s", error)
             output.results = []
 
         self.result_pub.publish(output)
