@@ -23,13 +23,14 @@ def decode_qr(image, detector):
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     detections = []
 
-    found, texts, points, _ = detector.detectAndDecodeMulti(gray)
-    if found and points is not None:
-        for text, corners in zip(texts, points):
-            if text:
-                detections.append(QRDetection(text, corners.reshape(4, 2)))
-        if detections:
-            return detections
+    if hasattr(detector, "detectAndDecodeMulti"):
+        found, texts, points, _ = detector.detectAndDecodeMulti(gray)
+        if found and points is not None:
+            for text, corners in zip(texts, points):
+                if text:
+                    detections.append(QRDetection(text, corners.reshape(4, 2)))
+            if detections:
+                return detections
 
     text, points, _ = detector.detectAndDecode(gray)
     if text and points is not None:

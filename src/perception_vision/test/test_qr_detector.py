@@ -10,7 +10,7 @@ import cv2
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE_DIR / "scripts"))
 
-from detectors.qr import QRDetector
+from detectors.qr import QRDetector, decode_qr
 
 
 class QRDetectorTest(unittest.TestCase):
@@ -24,6 +24,18 @@ class QRDetectorTest(unittest.TestCase):
                 detections = detector.detect(image)
                 self.assertEqual([label], [item.text for item in detections])
                 self.assertEqual((4, 2), detections[0].points.shape)
+
+    def test_single_only_opencv_fallback(self):
+        class SingleOnlyDetector:
+            def __init__(self):
+                self.detector = cv2.QRCodeDetector()
+
+            def detectAndDecode(self, gray):
+                return self.detector.detectAndDecode(gray)
+
+        image = cv2.imread(str(PACKAGE_DIR / "test" / "data" / "doubao.png"))
+        detections = decode_qr(image, SingleOnlyDetector())
+        self.assertEqual(["doubao"], [item.text for item in detections])
 
 
 if __name__ == "__main__":
