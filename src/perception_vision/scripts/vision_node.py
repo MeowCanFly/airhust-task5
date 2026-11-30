@@ -39,8 +39,9 @@ class VisionNode:
         if process_rate <= 0:
             raise ValueError("process_rate must be positive")
 
+        result_topic = rospy.get_param("~result_topic", "/vision/recognitions")
         self.result_pub = rospy.Publisher(
-            rospy.get_param("~result_topic", "/vision/recognitions"),
+            result_topic,
             RecognitionResultArray,
             queue_size=1,
         )
@@ -64,7 +65,7 @@ class VisionNode:
             queue_size=1,
         )
         self.timer = rospy.Timer(rospy.Duration(1.0 / process_rate), self.process)
-        rospy.loginfo("QR vision node ready, output=/vision/recognitions")
+        rospy.loginfo("QR vision node ready, output=%s", result_topic)
 
     def image_cb(self, msg):
         self.latest_image = msg
