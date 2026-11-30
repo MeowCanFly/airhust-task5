@@ -53,7 +53,7 @@
 - 每个方向按上表用 mock publisher 或 rosbag 回放构造输入，独立开发测试，无需等他人模块。
 - 建议录制多组不同 seed 的仿真 rosbag（点云、图像、mavros 状态）作为公共测试数据，存放位置由全队约定（仓库外共享盘或 Git LFS，仓库内禁止直接提交大文件）。
 - 集成测试由 mission_control 负责人执行：`roslaunch mission_control bringup.launch seed:=<N> gui:=false`，至少覆盖 3 个不同 seed。
-- 已知上游问题：mission.launch 的 seed arg 尚未接入 spawn_random.py，随机布局暂不可复现，需集成负责人先修复（见 src/mission_control/AGENTS.md）。
+- 上游 seed 已接入：`mission.launch` 的 `seed` 通过私参传入 `spawn_random.py`，脚本在随机选择前播种；同一 seed 的随机布局可复现。启动方式：`roslaunch mission_control bringup.launch seed:=<N> gui:=false`。
 - `/mission/qr_text` 是随机生成节点发布的二维码真值，只允许作为测试断言参照，最终识别和任务控制禁止订阅。
 
 ## 接口变更流程
