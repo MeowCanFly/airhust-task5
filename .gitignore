@@ -1,8 +1,12 @@
 # macOS
 .DS_Store
 
-# IDE
-.vscode/
+# IDE：只共享通用配置，其他文件保持在本地
+.vscode/*
+!.vscode/settings.json
+!.vscode/c_cpp_properties.json
+!.vscode/tasks.json
+!.vscode/launch.json
 
 # 任务书源文件（只提交 PDF）
 第五关任务书.tex
@@ -34,3 +38,12 @@ pillar_layouts_*.png
 
 # 模型权重
 yolo26n_pad.pt
+
+# 视觉训练生成内容
+src/perception_vision/training/pad/.assets/
+src/perception_vision/training/pad/benchmark_samples/
+src/perception_vision/training/pad/pad_dataset/
+src/perception_vision/training/pad/preview/
+src/perception_vision/training/pad/runs/
+src/perception_vision/training/pad/weights/
+src/perception_vision/models/

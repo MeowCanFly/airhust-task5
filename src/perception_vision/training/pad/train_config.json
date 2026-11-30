@@ -1,0 +1,16 @@
+{
+  "epochs": 40,
+  "imgsz": 640,
+  "batch": 8,
+  "workers": 0,
+  "device": 0,
+  "seed": 0,
+  "deterministic": true,
+  "fliplr": 0.0,
+  "optimizer": "AdamW",
+  "lr0": 0.001,
+  "weight_decay": 0.0005,
+  "patience": 40,
+  "amp": true,
+  "cache": false
+}
