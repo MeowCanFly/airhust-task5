@@ -21,7 +21,8 @@ jobs:
           apt-get install -y --no-install-recommends build-essential cmake python3-rosdep python3-pip libzbar0
           rosdep init || true
           rosdep update --include-eol-distros
-          rosdep install --from-paths src --ignore-src --rosdistro noetic -y
+          # CI 不启动 Gazebo，跳过模拟器的大型运行时依赖，保留编译依赖。
+          rosdep install --from-paths src --ignore-src --rosdistro noetic --skip-keys="gazebo_ros" -y
           python3 -m pip install --no-cache-dir -r src/perception_vision/requirements.txt
 
       - name: catkin_make
