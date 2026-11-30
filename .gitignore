@@ -41,6 +41,7 @@ yolo26n_pad.pt
 
 # 视觉训练生成内容
 src/perception_vision/training/pad/.assets/
+src/perception_vision/training/pad/benchmark_samples/
 src/perception_vision/training/pad/pad_dataset/
 src/perception_vision/training/pad/preview/
 src/perception_vision/training/pad/runs/
