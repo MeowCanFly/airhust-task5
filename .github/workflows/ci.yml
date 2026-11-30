@@ -14,10 +14,15 @@ jobs:
         with:
           path: ws
 
-      - name: Install build tools
+      - name: Install dependencies
+        working-directory: ws
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends build-essential cmake
+          apt-get install -y --no-install-recommends build-essential cmake python3-rosdep python3-pip libzbar0
+          rosdep init || true
+          rosdep update --include-eol-distros
+          rosdep install --from-paths src --ignore-src --rosdistro noetic -y
+          python3 -m pip install --no-cache-dir -r src/perception_vision/requirements.txt
 
       - name: catkin_make
         working-directory: ws
@@ -26,9 +31,10 @@ jobs:
           . /opt/ros/noetic/setup.sh
           catkin_make
 
-      # 单元测试就绪后追加：
-      # - name: Tests
-      #   working-directory: ws
-      #   run: |
-      #     . /opt/ros/noetic/setup.sh && . devel/setup.sh
-      #     catkin_make run_tests && catkin_test_results
+      - name: Tests
+        working-directory: ws
+        run: |
+          . /opt/ros/noetic/setup.sh
+          . devel/setup.sh
+          catkin_make run_tests
+          catkin_test_results

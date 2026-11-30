@@ -1,0 +1,2 @@
+# The Ubuntu libzbar0 system package is also required.
+pyzbar==0.1.9
