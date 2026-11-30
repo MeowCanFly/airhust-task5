@@ -1,0 +1,7 @@
+train: pad_dataset/train/images
+val: pad_dataset/val/images
+test: pad_dataset/test/images
+names:
+  0: doubao
+  1: pangu
+  2: qianwen
