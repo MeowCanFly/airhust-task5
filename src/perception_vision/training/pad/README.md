@@ -23,4 +23,14 @@ python train_compare.py --models yolo26n.pt
 
 The second command downloads `yolo26n.pt` when it is absent from `weights/`. Both runs use 40 epochs, batch 8, 640 pixels, AdamW, seed 0 and identical remaining parameters. Test metrics are written to `runs/pad_<version>/test_metrics.json`.
 
+## Export and benchmark
+
+```bash
+python export_compare.py --models v8n 26n
+python benchmark_compare.py runs/pad_26n/weights/best.onnx --images benchmark_samples
+python predict_compare.py runs/pad_26n/weights/best.onnx --images benchmark_samples
+```
+
+The completed comparison is in [model-comparison.md](model-comparison.md). YOLO26n ONNX is the current deployment candidate, with YOLOv8n retained as a fallback.
+
 Generated datasets, previews, pretrained weights, runs and exported models are ignored by Git. Training metrics can be summarized in project documentation without committing large artifacts.
