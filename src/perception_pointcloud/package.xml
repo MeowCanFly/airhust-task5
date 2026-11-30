@@ -2,13 +2,16 @@
 <package format="2">
   <name>perception_pointcloud</name>
   <version>0.1.0</version>
-  <description>点云处理：障碍物提取</description>
+  <description>C++ PCL pipeline for Livox cylindrical obstacle extraction</description>
   <maintainer email="airhust@todo.todo">airhust-task5</maintainer>
   <license>MIT</license>
 
   <buildtool_depend>catkin</buildtool_depend>
-  <depend>rospy</depend>
-  <depend>sensor_msgs</depend>
   <depend>geometry_msgs</depend>
+  <depend>livox_ros_driver2</depend>
   <depend>mission_msgs</depend>
+  <depend>pcl_ros</depend>
+  <depend>roscpp</depend>
+
+  <test_depend>rostest</test_depend>
 </package>
