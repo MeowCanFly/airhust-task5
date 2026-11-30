@@ -2,3 +2,6 @@ ultralytics==8.4.216
 opencv-python
 Pillow
 tqdm
+onnx
+onnxruntime
+onnxslim
