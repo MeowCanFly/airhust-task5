@@ -37,7 +37,7 @@ roslaunch airhust_complete_mission mission.launch gui:=false interactive:=false
 3. 节点间只通过 `docs/interfaces.md` 登记的 topic/service 通信。禁止跨包 import 其他包的 Python 模块，禁止直接读取其他包源码中的常量。
 4. 禁止 force push，禁止直接向 `main` 提交。所有改动走分支 + PR，分支命名 `feat/<包名>-<功能>` 或 `fix/<包名>-<问题>`。
 5. 单次改动保持在一个功能点内。需要大改时先拆成多个 issue，分多个 PR 提交。
-6. 不得修改 `.gitignore` 来提交模型权重、构建产物或 rosbag 大文件。
+6. 不得提交构建产物、rosbag、数据集和训练输出。只有经过验收的首选模型可以随仓库发布，必须在模型目录记录来源、指标、文件大小和 SHA-256，其他权重继续忽略。
 
 ## 提交规范
 

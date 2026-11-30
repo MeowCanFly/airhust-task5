@@ -14,7 +14,7 @@ python3 -m pip install -r src/perception_vision/requirements-yolo.txt
 
 OpenCV 与 cv_bridge 由 rosdep 根据 `package.xml` 安装。pyzbar 通过 requirements 安装，用于兼容未链接 QUIRC 的 Ubuntu OpenCV 构建。`requirements-yolo.txt` 固定 Ultralytics 8.4.216 并安装 ONNX Runtime。
 
-首选模型为 `models/pad-yolo26n.onnx`，备用模型为 `models/pad-yolov8n.onnx`。模型文件不提交 Git，需要单独部署到这些路径。训练与版本对照见 `training/pad/model-comparison.md`。
+首选模型为 `models/pad-yolo26n.onnx`，已随仓库提交，克隆后可直接用于验收。备用模型为 `models/pad-yolov8n.onnx`，继续保留在本机忽略目录。模型来源、指标和 SHA-256 见 `models/README.md`，训练与版本对照见 `training/pad/model-comparison.md`。
 
 ## 运行
 
@@ -56,4 +56,4 @@ catkin_make run_tests_perception_vision
 catkin_test_results
 ```
 
-测试覆盖三类任务二维码解码、YOLO 结果包装、像素中心投影、图像轴方向、无效四元数，以及 ROS 节点的标签输出、map 定位和图像超时清空。`models/pad-yolo26n.onnx` 存在时还会运行真实 YOLO 的三类图片与空地面 ROS 集成测试，CI 无模型时自动跳过该项。
+测试覆盖模型 SHA-256、三类任务二维码解码、YOLO 结果包装、像素中心投影、图像轴方向、无效四元数，以及 ROS 节点的标签输出、map 定位和图像超时清空。模型和 Ultralytics 都存在时还会运行真实 YOLO 的三类图片与空地面 ROS 集成测试，缺少推理依赖时自动跳过该项。
