@@ -1,11 +1,14 @@
-# 节点接口契约（草案 v0）
+# 节点接口契约（草案 v0.1）
 
 > 本文件是四人协作的核心契约，当前为骨架草案，开工后尽快全队确认定稿。
 > 任何改动（含 `mission_msgs` 消息定义）必须先开接口评审 issue 通报受影响的包负责人，再提 PR 合入。
+> 输入 topic 与坐标关系已于 2026-11-30 在标准 VM 实测，任务内部 topic 仍为草案。
 
 ## 全局约定
 
-- 坐标系：世界系用 `map`（ENU，与 Gazebo 一致），机体系用 `base_link`。所有 Pose/Point 必须通过 header 或本表注明所在 frame。
+- 控制与任务接口使用 MAVROS `map`（ENU），原点位于起飞点 H，轴向与 Gazebo `world` 基本一致。Gazebo 绝对坐标只用于测试真值。
+- 名义转换关系为 `x_map ≈ x_world + 9.5`、`y_map ≈ y_world + 4`。任务书坐标转换为 `x_map ≈ x_task - 0.5`、`y_map ≈ y_task + 4`，z 使用相对起飞点高度。
+- 机体系用 `base_link`。原始传感器 frame 见输入表，所有自定义 Pose/Point 必须通过 header 或本表注明所在 frame。
 - 单位：米、弧度、秒。
 - 时间：一律用 `rospy.Time.now()` 填 header.stamp，禁止自造时间戳。
 - topic 命名：`/<方向>/<内容>`，全小写下划线。
@@ -24,11 +27,22 @@
 
 飞行状态、位姿等直接订阅 mavros 现有 topic（`/mavros/state`、`/mavros/local_position/pose` 等），不重复造接口。
 
-## 输入 topic（待确认）
+## 输入 topic（VM 实测）
 
-- 相机图像：前几关视觉任务使用 /usb_cam/image_raw。第五关 iris_down_cam 的实际 topic 由镜像内 simulation 包定义，首次启动仿真后用 rostopic list 确认，并登记到本表。图像 topic 一律做成 launch arg / rospy 私参，禁止硬编码。
-- 深度点云：同上，首次启动后确认 topic 与消息类型（sensor_msgs/PointCloud2）。
-- 飞行状态与位姿：/mavros/state、/mavros/local_position/pose。
+| Topic | 消息类型 | 配置频率 | frame 与状态 |
+| --- | --- | --- | --- |
+| /usb_cam/image_raw | sensor_msgs/Image | 30 Hz | `down::camera_link`，640×480，已收到 CameraInfo |
+| /usb_cam/camera_info | sensor_msgs/CameraInfo | 30 Hz | `down::camera_link`，与图像配套 |
+| /livox/lidar | livox_ros_driver2/CustomMsg | 10 Hz | publisher 已注册，短时采样未收到消息，可用性待排查 |
+| /livox/imu | sensor_msgs/Imu | 200 Hz | `imu_base_link` |
+| /mavros/local_position/pose | geometry_msgs/PoseStamped | MAVROS 默认 | `map`，已收到消息 |
+| /mavros/state | mavros_msgs/State | MAVROS 默认 | 飞控连接、模式与解锁状态 |
+
+相机实测内参为 `fx = fy = 385.360084`、`cx = 320.5`、`cy = 240.5`，畸变参数为 `[0.01401476, 0.01596416, -0.00489736, 0.00298071, 0.25648364]`。相机相对 `base_link` 的模型安装位姿为 `(0, 0, -0.1, 0, 1.5708, 0)`，朝正下方。
+
+`/livox/lidar` 使用 `CustomMsg`，每个点包含 `offset_time、x、y、z、reflectivity、tag、line`，不是 `sensor_msgs/PointCloud2`。插件源码把点云 frame 设为传感器名 `laser_livox`，实际消息 frame 和 TF 可用性需在收到数据后复核。Livox 模型相对 `base_link` 位于 `(-0.025, 0, 0.13)`。
+
+图像与点云 topic 一律做成 launch arg 或 ROS 参数。点云排查完成前，不得假设 `/livox/lidar` 已有有效数据。
 
 ## 消息定义（草案）
 
@@ -40,6 +54,7 @@
 - 建议录制多组不同 seed 的仿真 rosbag（点云、图像、mavros 状态）作为公共测试数据，存放位置由全队约定（仓库外共享盘或 Git LFS，仓库内禁止直接提交大文件）。
 - 集成测试由 mission_control 负责人执行：`roslaunch mission_control bringup.launch seed:=<N> gui:=false`，至少覆盖 3 个不同 seed。
 - 已知上游问题：mission.launch 的 seed arg 尚未接入 spawn_random.py，随机布局暂不可复现，需集成负责人先修复（见 src/mission_control/AGENTS.md）。
+- `/mission/qr_text` 是随机生成节点发布的二维码真值，只允许作为测试断言参照，最终识别和任务控制禁止订阅。
 
 ## 接口变更流程
 

@@ -11,15 +11,24 @@
 ## 构建与验证
 
 ```bash
-source ~/airhust_tutorial2026_ws/devel/setup.bash   # 提供 px4 / simulation / mavros
+# 标准 VM 中的依赖工作区与 PX4
+source /opt/ros/noetic/setup.bash
+source ~/airhust_ws/devel/setup.bash
+export AIRHUST_PX4_DIR="$HOME/PX4-Autopilot"
+export ROS_PACKAGE_PATH="$AIRHUST_PX4_DIR:$AIRHUST_PX4_DIR/Tools/sitl_gazebo:$ROS_PACKAGE_PATH"
+export GAZEBO_PLUGIN_PATH="$HOME/airhust_ws/devel/lib:$AIRHUST_PX4_DIR/build/px4_sitl_default/build_gazebo${GAZEBO_PLUGIN_PATH:+:$GAZEBO_PLUGIN_PATH}"
+export GAZEBO_MODEL_PATH="$AIRHUST_PX4_DIR/Tools/simulation/gazebo/sitl_gazebo/models${GAZEBO_MODEL_PATH:+:$GAZEBO_MODEL_PATH}"
+export LD_LIBRARY_PATH="$HOME/airhust_ws/devel/lib:$AIRHUST_PX4_DIR/build/px4_sitl_default/build_gazebo${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
 ln -sf /opt/ros/noetic/share/catkin/cmake/toplevel.cmake src/CMakeLists.txt  # 仅首次
 catkin_make
-source devel/setup.bash
-# 仿真冒烟（需本机 PX4 SITL 环境）
-roslaunch mission_control bringup.launch seed:=42 gui:=false
+source devel/setup.bash --extend
+# 已验证的 headless 地图冒烟命令
+roslaunch airhust_complete_mission mission.launch gui:=false interactive:=false
 ```
 
 提交前必须通过 `catkin_make`。无法在本机运行仿真时，用 rosbag 回放或 mock publisher 验证，并在 PR 中如实写明验证程度。
+完整任务节点接入后使用 `roslaunch mission_control bringup.launch seed:=42 gui:=false`。Livox 仿真负载较高，不要并行启动多个 Gazebo 实例。
 
 ## 硬性约束
 
