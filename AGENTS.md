@@ -39,11 +39,13 @@ roslaunch mission_control bringup.launch seed:=42 gui:=false
 
 ## 包与方向
 
-| 包 | 方向 | 职责 |
-| --- | --- | --- |
-| perception_pointcloud | 点云 | 点云处理，输出障碍物信息 |
-| perception_vision | 视觉 | 二维码/图片识别，门/环检测 |
-| planning_avoidance | 避障 | 人工势场避障，输出 mavros 控制指令 |
-| mission_control | 集成 | 任务状态机、bringup、多 seed 集成测试 |
-| airhust_complete_mission | 上游 | 地图与仿真，仅集成负责人维护 |
-| mission_msgs | 共享 | 消息定义，改动需接口评审 |
+| 包 | 方向 | 负责人 | 职责 |
+| --- | --- | --- | --- |
+| perception_pointcloud | 点云 | @Ivonne327 | 点云处理，输出障碍物信息 |
+| perception_vision | 视觉 | @Citrate657 | 二维码/图片识别，门/环检测 |
+| planning_avoidance | 避障 | @March621 | 人工势场避障，输出 mavros 控制指令 |
+| mission_control | 集成 | @HZ7-cat | 任务状态机、bringup、多 seed 集成测试 |
+| airhust_complete_mission | 上游 | @HZ7-cat | 地图与仿真，仅集成负责人维护 |
+| mission_msgs | 共享 | @Citrate657 | 消息定义，改动需接口评审 |
+
+@Citrate657 是总负责人，负责共享资产、跨方向协调与最终决策。@HZ7-cat 是集成负责人，负责集成包和上游地图包。
