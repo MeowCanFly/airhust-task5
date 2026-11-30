@@ -33,4 +33,4 @@ python predict_compare.py runs/pad_26n/weights/best.onnx --images benchmark_samp
 
 The completed comparison is in [model-comparison.md](model-comparison.md). YOLO26n ONNX is the current deployment candidate, with YOLOv8n retained as a fallback.
 
-Generated datasets, previews, pretrained weights, runs and exported models are ignored by Git. Training metrics can be summarized in project documentation without committing large artifacts.
+Generated datasets, previews, pretrained weights, runs and other exported models are ignored by Git. The validated YOLO26n ONNX is tracked as the release artifact, with its hash and metrics documented in `models/README.md`.

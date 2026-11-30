@@ -46,4 +46,6 @@ src/perception_vision/training/pad/pad_dataset/
 src/perception_vision/training/pad/preview/
 src/perception_vision/training/pad/runs/
 src/perception_vision/training/pad/weights/
-src/perception_vision/models/
+src/perception_vision/models/*
+!src/perception_vision/models/README.md
+!src/perception_vision/models/pad-yolo26n.onnx

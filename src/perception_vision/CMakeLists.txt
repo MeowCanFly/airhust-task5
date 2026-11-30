@@ -41,7 +41,12 @@ if(CATKIN_ENABLE_TESTING)
   catkin_install_python(PROGRAMS test/qr_node.py
     DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
   add_rostest(test/qr_node.test)
-  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/models/pad-yolo26n.onnx")
+  execute_process(
+    COMMAND ${PYTHON_EXECUTABLE} -c "import ultralytics"
+    RESULT_VARIABLE ULTRALYTICS_IMPORT_RESULT
+    OUTPUT_QUIET
+    ERROR_QUIET)
+  if(ULTRALYTICS_IMPORT_RESULT EQUAL 0 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/models/pad-yolo26n.onnx")
     catkin_install_python(PROGRAMS test/pad_node.py
       DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
     add_rostest(test/pad_node.test)
