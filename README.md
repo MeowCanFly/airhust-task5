@@ -9,6 +9,7 @@ AirHust 2026 梯队任务第五关。四人小队协作完成无人机综合任�
 ├── AGENTS.md                  # Agent 工作规则（全仓库生效）
 ├── docs/
 │   ├── interfaces.md          # 节点间接口契约（草案，改动先开 issue 通报）
+│   ├── task-breakdown.md      # 任务书拆解、分工与一周计划
 │   ├── upstream-README.md     # 原始关卡说明
 │   └── 第五关任务书.pdf
 ├── src/
@@ -25,24 +26,31 @@ AirHust 2026 梯队任务第五关。四人小队协作完成无人机综合任�
 
 ## 构建与运行
 
-需要 ROS Noetic + PX4 SITL + Gazebo 环境（Linux 或 WSL），并已完成前四关的教程工作区。
+标准环境为 Ubuntu 20.04 + ROS Noetic。提供的 VM 已包含 `~/airhust_ws` 与 `~/PX4-Autopilot`，按下面方式配置依赖。
 
 ```bash
-# 在仓库根目录，先 source 教程工作区以提供 px4 / simulation / mavros 等依赖
-source ~/airhust_tutorial2026_ws/devel/setup.bash
+source /opt/ros/noetic/setup.bash
+source ~/airhust_ws/devel/setup.bash
+export AIRHUST_PX4_DIR="$HOME/PX4-Autopilot"
+export ROS_PACKAGE_PATH="$AIRHUST_PX4_DIR:$AIRHUST_PX4_DIR/Tools/sitl_gazebo:$ROS_PACKAGE_PATH"
+export GAZEBO_PLUGIN_PATH="$HOME/airhust_ws/devel/lib:$AIRHUST_PX4_DIR/build/px4_sitl_default/build_gazebo${GAZEBO_PLUGIN_PATH:+:$GAZEBO_PLUGIN_PATH}"
+export GAZEBO_MODEL_PATH="$AIRHUST_PX4_DIR/Tools/simulation/gazebo/sitl_gazebo/models${GAZEBO_MODEL_PATH:+:$GAZEBO_MODEL_PATH}"
+export LD_LIBRARY_PATH="$HOME/airhust_ws/devel/lib:$AIRHUST_PX4_DIR/build/px4_sitl_default/build_gazebo${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 # 首次构建前创建 catkin 顶层软链（已被 .gitignore 忽略）
 ln -sf /opt/ros/noetic/share/catkin/cmake/toplevel.cmake src/CMakeLists.txt
 
 catkin_make
-source devel/setup.bash
+source devel/setup.bash --extend
 
-# 只跑地图仿真
-roslaunch airhust_complete_mission mission.launch
+# 只跑地图仿真，headless 模式已验证
+roslaunch airhust_complete_mission mission.launch gui:=false interactive:=false
 
 # 跑完整任务（地图 + 各功能节点，节点在 bringup.launch 中接入）
 roslaunch mission_control bringup.launch seed:=42 gui:=false
 ```
+
+Livox 仿真负载较高，不要并行启动多个 Gazebo 实例。实际传感器 topic、frame 和坐标转换见 [interfaces.md](docs/interfaces.md)。
 
 ## 协作流程
 
