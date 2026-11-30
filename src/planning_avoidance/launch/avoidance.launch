@@ -1,0 +1,85 @@
+<?xml version="1.0"?>
+<!-- 避障节点单独启动（接口契约 v1）。完整任务由 mission_control/bringup.launch 接入，
+     那属于 mission_control 包，本包不改。
+     本节点不调用任何 mavros 服务：OFFBOARD / 解锁 / 降落由 mission_control 负责，
+     本节点只保证 /mavros/setpoint_raw/local 持续 ≥20 Hz。 -->
+<launch>
+    <!-- 接口 topic -->
+    <arg name="obstacles_topic" default="/pointcloud/obstacles"/>
+    <arg name="goal_topic" default="/mission/goal"/>
+    <arg name="state_topic" default="/mission/state"/>
+    <arg name="pose_topic" default="/mavros/local_position/pose"/>
+    <arg name="mavros_state_topic" default="/mavros/state"/>
+    <arg name="setpoint_topic" default="/mavros/setpoint_raw/local"/>
+
+    <!-- 输出与安全（超时默认值来自契约 §5） -->
+    <arg name="setpoint_rate" default="30"/>
+    <arg name="lead_time" default="0.35"/>
+    <arg name="min_z" default="0.3"/>
+    <arg name="max_z" default="1.8"/>
+    <arg name="pose_timeout" default="0.5"/>
+    <arg name="obstacle_timeout" default="0.5"/>
+    <arg name="state_timeout" default="2.0"/>
+    <!-- enu: 由 mavros 做 ENU→NED；ned: 本节点自己转 -->
+    <arg name="output_frame" default="enu"/>
+
+    <!-- 速度与低速状态 -->
+    <arg name="v_max" default="0.8"/>
+    <arg name="low_v_max" default="0.3"/>
+    <arg name="low_speed_states" default="GATE_CROSS,RING_CROSS"/>
+
+    <!-- 场地边界与静态墙体（契约 §6 由本包参数负责；默认值见 README 推导） -->
+    <arg name="walls" default="0.5,6.5,-2.1,-1.9,0,2;7.5,11.5,-2.1,-1.9,0,2;7.5,11.5,0.9,1.1,0,2"/>
+    <arg name="bounds" default="-0.5,16.5,-4.0,4.0"/>
+    <arg name="bounds_margin" default="0.3"/>
+    <arg name="bounds_hard_margin" default="0.05"/>
+
+    <!-- 势场参数 -->
+    <arg name="vz_max" default="0.4"/>
+    <arg name="k_att" default="1.0"/>
+    <arg name="rho0" default="1.2"/>
+    <arg name="eta" default="0.5"/>
+    <arg name="k_tan" default="0.6"/>
+    <arg name="wall_slide_gain" default="1.2"/>
+    <arg name="reach_tol" default="0.25"/>
+    <arg name="stuck_time" default="3.0"/>
+    <arg name="escape_time" default="1.5"/>
+
+    <node pkg="planning_avoidance" type="avoidance_node.py"
+          name="planning_avoidance" output="screen">
+        <param name="obstacles_topic" value="$(arg obstacles_topic)"/>
+        <param name="goal_topic" value="$(arg goal_topic)"/>
+        <param name="state_topic" value="$(arg state_topic)"/>
+        <param name="pose_topic" value="$(arg pose_topic)"/>
+        <param name="mavros_state_topic" value="$(arg mavros_state_topic)"/>
+        <param name="setpoint_topic" value="$(arg setpoint_topic)"/>
+
+        <param name="setpoint_rate" value="$(arg setpoint_rate)"/>
+        <param name="lead_time" value="$(arg lead_time)"/>
+        <param name="min_z" value="$(arg min_z)"/>
+        <param name="max_z" value="$(arg max_z)"/>
+        <param name="pose_timeout" value="$(arg pose_timeout)"/>
+        <param name="obstacle_timeout" value="$(arg obstacle_timeout)"/>
+        <param name="state_timeout" value="$(arg state_timeout)"/>
+        <param name="output_frame" value="$(arg output_frame)"/>
+
+        <param name="v_max" value="$(arg v_max)"/>
+        <param name="low_v_max" value="$(arg low_v_max)"/>
+        <param name="low_speed_states" value="$(arg low_speed_states)"/>
+
+        <param name="walls" value="$(arg walls)"/>
+        <param name="bounds" value="$(arg bounds)"/>
+        <param name="bounds_margin" value="$(arg bounds_margin)"/>
+        <param name="bounds_hard_margin" value="$(arg bounds_hard_margin)"/>
+
+        <param name="vz_max" value="$(arg vz_max)"/>
+        <param name="k_att" value="$(arg k_att)"/>
+        <param name="rho0" value="$(arg rho0)"/>
+        <param name="eta" value="$(arg eta)"/>
+        <param name="k_tan" value="$(arg k_tan)"/>
+        <param name="wall_slide_gain" value="$(arg wall_slide_gain)"/>
+        <param name="reach_tol" value="$(arg reach_tol)"/>
+        <param name="stuck_time" value="$(arg stuck_time)"/>
+        <param name="escape_time" value="$(arg escape_time)"/>
+    </node>
+</launch>
