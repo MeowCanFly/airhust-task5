@@ -1,6 +1,17 @@
 # perception_vision
 
-当前实现第五关二维码识别。节点使用 OpenCV 解码，不需要神经网络模型。图片三分类和门环检测将在后续 PR 中接入同一个节点。
+当前实现第五关二维码识别。节点优先使用 pyzbar 解码，OpenCV 作为回退，不需要神经网络模型。图片三分类和门环检测将在后续 PR 中接入同一个节点。
+
+## 依赖
+
+在仓库根目录执行：
+
+```bash
+sudo apt-get install libzbar0
+python3 -m pip install -r src/perception_vision/requirements.txt
+```
+
+OpenCV 与 cv_bridge 由 rosdep 根据 `package.xml` 安装。pyzbar 通过 requirements 安装，用于兼容未链接 QUIRC 的 Ubuntu OpenCV 构建。
 
 ## 运行
 

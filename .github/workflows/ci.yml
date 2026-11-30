@@ -18,10 +18,11 @@ jobs:
         working-directory: ws
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends build-essential cmake python3-rosdep
+          apt-get install -y --no-install-recommends build-essential cmake python3-rosdep python3-pip libzbar0
           rosdep init || true
           rosdep update --include-eol-distros
           rosdep install --from-paths src --ignore-src --rosdistro noetic -y
+          python3 -m pip install --no-cache-dir -r src/perception_vision/requirements.txt
 
       - name: catkin_make
         working-directory: ws
