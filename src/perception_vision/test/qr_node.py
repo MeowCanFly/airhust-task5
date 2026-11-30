@@ -8,7 +8,6 @@ import cv2
 import numpy as np
 import rospy
 import rostest
-from cv_bridge import CvBridge
 from geometry_msgs.msg import PoseStamped
 from mission_msgs.msg import RecognitionResultArray
 from sensor_msgs.msg import CameraInfo, Image
@@ -20,7 +19,6 @@ class QRNodeIntegrationTest(unittest.TestCase):
         self.image_pub = rospy.Publisher("/test/image_raw", Image, queue_size=1)
         self.info_pub = rospy.Publisher("/test/camera_info", CameraInfo, queue_size=1, latch=True)
         self.pose_pub = rospy.Publisher("/test/pose", PoseStamped, queue_size=1)
-        self.bridge = CvBridge()
         self.input_timer = None
 
         qr = cv2.imread(str(Path(__file__).resolve().parent / "data" / "doubao.png"))
@@ -34,7 +32,14 @@ class QRNodeIntegrationTest(unittest.TestCase):
 
     def publish_inputs(self, _event):
         now = rospy.Time.now()
-        image = self.bridge.cv2_to_imgmsg(self.frame, encoding="bgr8")
+        # This VM combines cv_bridge with OpenCV 5, whose CV_8UC3 constants
+        # break cv2_to_imgmsg. Construct the standard ROS Image directly.
+        image = Image()
+        image.height = self.frame.shape[0]
+        image.width = self.frame.shape[1]
+        image.encoding = "bgr8"
+        image.step = self.frame.shape[1] * self.frame.shape[2]
+        image.data = self.frame.tobytes()
         image.header.stamp = now
         image.header.frame_id = "down::camera_link"
         self.image_pub.publish(image)
