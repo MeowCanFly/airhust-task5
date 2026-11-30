@@ -66,7 +66,7 @@ class QRNodeIntegrationTest(unittest.TestCase):
         info = CameraInfo()
         info.width = 640
         info.height = 480
-        info.k = [
+        info.K = [
             385.360084, 0.0, 320.5,
             0.0, 385.360084, 240.5,
             0.0, 0.0, 1.0,

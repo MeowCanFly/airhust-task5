@@ -125,7 +125,7 @@ class VisionNode:
                     continue
                 point = pixel_to_map(
                     detection.center,
-                    self.camera_info.k,
+                    self.camera_info.K,
                     drone_position,
                     drone_quaternion,
                     self.camera_translation,
