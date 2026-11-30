@@ -1,0 +1,38 @@
+# Coordinate convention and calibrated Livox mounting from docs/interfaces.md.
+map_frame: map
+sensor_frame: ""
+sensor_xyz: [-0.025, 0.0, 0.13]
+sensor_rpy: [0.0, 0.0, 0.0]
+
+# Fail before the downstream 0.5 s obstacle-input timeout.
+publish_rate: 10.0
+input_timeout: 0.40
+pose_timeout: 0.50
+
+# Pillar-only map ROI. Walls, gates, rings, QR and landing pads stay outside.
+roi_x_min: 0.5
+roi_x_max: 6.5
+roi_y_min: -1.9
+roi_y_max: 3.9
+ground_z: 0.0
+min_point_height: 0.05
+max_point_height: 1.65
+min_range: 0.25
+max_range: 25.0
+
+# Stage-3 PCL pipeline, with a smaller voxel for 0.1 m-radius columns.
+voxel_leaf_size: 0.03
+sor_mean_k: 12
+sor_stddev: 1.0
+cluster_tolerance: 0.22
+
+# Nominal columns are 0.1 m in radius and 1.5 m high.
+min_cluster_points: 8
+min_vertical_span: 0.30
+min_height: 0.40
+max_height: 1.80
+min_radius: 0.04
+max_radius: 0.25
+max_cluster_diameter: 0.70
+max_radial_error: 0.05
+max_input_points: 250000

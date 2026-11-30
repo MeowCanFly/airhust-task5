@@ -1,0 +1,11 @@
+<launch>
+  <node pkg="perception_pointcloud" type="pointcloud_node.py"
+        name="perception_pointcloud" output="screen">
+    <rosparam file="$(find perception_pointcloud)/config/pointcloud.yaml" command="load"/>
+    <rosparam param="sensor_xyz">[0.0, 0.0, 0.0]</rosparam>
+    <param name="input_timeout" value="0.30"/>
+  </node>
+
+  <test test-name="pointcloud_node_test" pkg="perception_pointcloud"
+        type="pointcloud_node_test" time-limit="35.0"/>
+</launch>
