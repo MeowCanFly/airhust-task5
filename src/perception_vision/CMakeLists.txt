@@ -26,10 +26,14 @@ install(FILES scripts/qr_geometry.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 install(FILES
   scripts/detectors/__init__.py
+  scripts/detectors/pad.py
   scripts/detectors/qr.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}/detectors)
 install(DIRECTORY launch/
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/launch)
+install(DIRECTORY models/
+  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/models
+  OPTIONAL)
 
 if(CATKIN_ENABLE_TESTING)
   catkin_add_nosetests(test)
@@ -37,4 +41,9 @@ if(CATKIN_ENABLE_TESTING)
   catkin_install_python(PROGRAMS test/qr_node.py
     DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
   add_rostest(test/qr_node.test)
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/models/pad-yolo26n.onnx")
+    catkin_install_python(PROGRAMS test/pad_node.py
+      DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+    add_rostest(test/pad_node.test)
+  endif()
 endif()

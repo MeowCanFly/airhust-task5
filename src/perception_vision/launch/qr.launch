@@ -10,6 +10,7 @@
     <param name="camera_info_topic" value="$(arg camera_info_topic)"/>
     <param name="pose_topic" value="$(arg pose_topic)"/>
     <param name="result_topic" value="$(arg result_topic)"/>
+    <param name="pad_enabled" value="false"/>
     <param name="ground_z" value="$(arg ground_z)"/>
     <param name="process_rate" value="5.0"/>
     <param name="image_timeout" value="0.5"/>
