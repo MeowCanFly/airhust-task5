@@ -20,7 +20,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends build-essential cmake python3-rosdep
           rosdep init || true
-          rosdep update
+          rosdep update --include-eol-distros
           rosdep install --from-paths src --ignore-src --rosdistro noetic -y
 
       - name: catkin_make
