@@ -153,6 +153,8 @@ INIT 必须确认 `/mavros/setpoint_raw/target_local` 已连续更新至少 1 �
 - 旧 `/vision/recognition` 由 `/vision/recognitions` 替代，旧 `/vision/gate_pose` 由 `/vision/passage_targets` 替代，不保留静默兼容。
 - 各包在后续 PR 中更新自己的节点、mock 和包内 AGENTS.md。共享接口与本文件只允许在接口 PR 中修改。
 - 公共 rosbag 存放在仓库外约定位置。测试真值只能用于断言和误差统计。
+- 集成测试由 mission_control 执行 `roslaunch mission_control bringup.launch seed:=<N> gui:=false`，至少覆盖 3 个不同 seed。
+- 上游 seed 已接入 `spawn_random.py`，同一 seed 的布局可复现，日志中的 `LAYOUT seed=...` 可用于布局对照。
 
 ## 10. 接口变更流程
 
