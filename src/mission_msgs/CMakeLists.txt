@@ -10,7 +10,10 @@ find_package(catkin REQUIRED COMPONENTS
 add_message_files(FILES
   Obstacle.msg
   ObstacleArray.msg
+  PassageTarget.msg
+  PassageTargetArray.msg
   RecognitionResult.msg
+  RecognitionResultArray.msg
 )
 
 generate_messages(DEPENDENCIES std_msgs geometry_msgs)
