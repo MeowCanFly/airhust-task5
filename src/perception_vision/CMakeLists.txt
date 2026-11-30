@@ -34,5 +34,7 @@ install(DIRECTORY launch/
 if(CATKIN_ENABLE_TESTING)
   catkin_add_nosetests(test)
   find_package(rostest REQUIRED)
+  catkin_install_python(PROGRAMS test/qr_node.py
+    DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
   add_rostest(test/qr_node.test)
 endif()
