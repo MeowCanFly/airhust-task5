@@ -89,6 +89,7 @@ INIT
   -> CROSS_OBSTACLES
   -> GATE_ALIGN / GATE_CROSS（两道门重复）
   -> QR_INSPECT
+  -> PAD_SEARCH
   -> PAD_APPROACH
   -> LAND
   -> DONE
@@ -113,8 +114,8 @@ INIT
 **任务 I1：确认第一份接口契约**
 
 - 登记实际图像、点云、位姿、飞控状态 topic 和 frame。
-- 明确门或环结果的类型、目标 ID、可见性、置信度与 map 位姿表达方式。两道门不能长期只靠一个无 ID 的 `/vision/gate_pose` 描述。
-- 明确 `RecognitionResult` 的空结果、发布频率和多目标处理规则。
+- 门或环结果使用 `PassageTargetArray` 表达类型、目标 ID、可见性、置信度与 map 位姿，能够同时描述两道门。
+- 使用 `RecognitionResultArray` 表达空结果、固定频率和多目标识别。
 - 明确状态名、目标点语义、输入超时阈值和各阶段速度限制。
 - 明确障碍物列表是否只包含柱子，以及门、环和墙体在哪个阶段处理。
 
