@@ -5,6 +5,6 @@
 本包额外维护共享资产：src/airhust_complete_mission（地图包）、src/mission_msgs、docs/interfaces.md、.github/。改动地图包时保持任务书规则不变。
 集成测试：roslaunch mission_control bringup.launch seed:=<N> gui:=false，至少覆盖 3 个不同 seed，PR 中附结果。
 
-## 已知上游问题
+## 上游 seed 支持
 
-mission.launch 声明了 seed arg 但未传给 spawner，spawn_random.py 也未播种，当前随机布局不可复现。把 seed 接入 spawn_random.py（如通过 rospy 私参 random.seed）是本包负责人的第一项上游修复任务，修复前多 seed 集成测试只能验证鲁棒性，无法精确复现单次布局。
+`mission.launch` 的 `seed` 已作为私参 `~seed` 传入 `mission_spawner`，`spawn_random.py` 在随机选择前调用 `random.seed(seed)`。因此集成测试可按 seed 精确复现布局：`roslaunch mission_control bringup.launch seed:=<N> gui:=false`。对照两轮启动时，取 `spawn_random.py` 日志中的 `LAYOUT seed=...` 一行即可。

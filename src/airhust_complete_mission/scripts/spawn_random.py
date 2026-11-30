@@ -167,6 +167,10 @@ class Spawner(object):
 
 def main():
     rospy.init_node("mission_spawner")
+    seed = rospy.get_param("~seed", 0)
+    random.seed(seed)
+    rospy.loginfo("随机种子: %s", seed)
+
     sp = Spawner()
 
     pillars = sp.pillars()
@@ -185,6 +189,8 @@ def main():
     rospy.loginfo("二维码内容: %s" % answer)
     rospy.loginfo("图片位置: %s" % layout)
     rospy.loginfo("=" * 46)
+    rospy.loginfo("LAYOUT seed=%s pillars=%s doors=%s ring=(%.2f, %.2f) qr=%s pads=%s",
+                  seed, pillars, doors, ring[0], ring[1], answer, layout)
 
 
 if __name__ == "__main__":
