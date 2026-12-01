@@ -7,7 +7,7 @@
 
 > **状态：草案，M2 尚未完成。** 三个 bag 均未录到 Livox 点云；传感器实测频率、bag 元数据与 SHA-256 已补齐
 > （2026-12-01，seed=42）。本文暂不作为 #9 完成依据，
-> 收口前仍需补齐有效点云 bag、版本信息、`/tf_static` 内容与门环闭环观测验证。
+> 收口前仍需补齐有效点云 bag、版本信息与门环闭环观测验证。
 
 ## 1. 仿真环境
 
@@ -128,7 +128,10 @@ sha256sum ~/datasets/airhust_task5/*.bag
 rostopic echo -b ~/datasets/airhust_task5/seed42.bag -n1 /tf_static
 ```
 
-确认 `/tf_static` 那条消息是否真的包含相机外参后再下结论。
+实测确认：`/tf_static` 的那 1 条消息**不含相机外参**，只有三对 MAVROS 坐标系变换：
+`map → map_ned`、`odom → odom_ned`（均为 x=y=0.7071 的 180° 旋转），
+`base_link → base_link_frd`（x=1.0 的 180° 旋转）。因此相机外参不能从 bag 的 TF 里读，
+须以模型 SDF / `docs/interfaces.md` 记录的 `(0, 0, -0.1, 0, 1.5708, 0)` 为准。
 
 离线回放（回放前需开启仿真时钟）：
 
@@ -179,9 +182,10 @@ echo 'same-seed OK; diff-seed OK'
 - **`/mission/qr_text` 0 条**：`spawner` 以 `latch=true` 发布一次后退出。
   ROS1 latch 由发布端保存，发布端退出后，后启动的 record 无法取得该消息；
   若 record 在发布前已订阅则可以录到。真值以对应 seed 的 `layout_truth.txt` 为准。
-- **`/tf` 0 条 / `/tf_static` 1 条**：原因待排查；飞机静止并不意味着动态 TF 应停止发布。
-  需检查 TF broadcaster（注意 `/mavros/local_position/tf/send` 为 false），
-  并确认 `/tf_static` 消息实际包含的坐标变换。
+- **`/tf` 0 条 / `/tf_static` 1 条**：`/tf` 无数据的原因待排查；飞机静止并不意味着动态 TF 应停止发布，
+  需检查 TF broadcaster（注意 `/mavros/local_position/tf/send` 为 false）。
+  已确认 `/tf_static` 那 1 条只含 `map → map_ned`、`odom → odom_ned`、`base_link → base_link_frd`
+  三对坐标系变换，**不含相机外参**；相机安装位姿以模型 SDF / `docs/interfaces.md` 为准。
 - **`gzclient` 崩溃**：用 `gui:=false` 规避。
 
 ## 6. 门 / 环可观测性与主线选择
