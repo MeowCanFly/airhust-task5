@@ -17,6 +17,12 @@ jobs:
       - name: Install dependencies
         working-directory: ws
         run: |
+          # Apply the same download policy to APT calls made by rosdep.
+          cat > /etc/apt/apt.conf.d/99-ci-downloads <<'EOF'
+          Acquire::Retries "5";
+          Acquire::http::Timeout "20";
+          Acquire::https::Timeout "20";
+          EOF
           apt-get update
           apt-get install -y --no-install-recommends build-essential cmake python3-rosdep python3-pip libzbar0
 
