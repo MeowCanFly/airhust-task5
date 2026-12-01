@@ -2,16 +2,26 @@
     <!-- 完整任务入口：地图仿真 + 各功能节点 -->
     <arg name="seed" default="0"/>
     <arg name="gui" default="true"/>
+    <arg name="hover_z" default="1.2"/>
+    <arg name="hover_time" default="3.0"/>
+    <!-- mock 模式：只发布 /mission/goal 与 /mission/state，不调用 mavros 服务，便于无 PX4 环境调试状态机 -->
+    <arg name="mock" default="false"/>
 
     <include file="$(find airhust_complete_mission)/launch/mission.launch">
         <arg name="seed" value="$(arg seed)"/>
         <arg name="gui" value="$(arg gui)"/>
     </include>
 
-    <!-- 各功能节点在此接入（脚本就绪后取消注释），例如：
+    <!-- 任务状态机 -->
+    <node pkg="mission_control" type="mission_node.py" name="mission_control" output="screen">
+        <param name="hover_z" value="$(arg hover_z)"/>
+        <param name="hover_time" value="$(arg hover_time)"/>
+        <param name="skip_mavros" value="$(arg mock)"/>
+    </node>
+
+    <!-- 其余功能节点就绪后在此接入：
     <node pkg="perception_pointcloud" type="pointcloud_node.py" name="perception_pointcloud" output="screen"/>
     <node pkg="perception_vision" type="vision_node.py" name="perception_vision" output="screen"/>
     <node pkg="planning_avoidance" type="avoidance_node.py" name="planning_avoidance" output="screen"/>
-    <node pkg="mission_control" type="mission_node.py" name="mission_control" output="screen"/>
     -->
 </launch>
