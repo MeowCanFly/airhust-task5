@@ -9,7 +9,7 @@
 1. 将 `livox_ros_driver2/CustomMsg` 转为 `pcl::PointXYZI`，过滤非有限点和距离异常点。
 2. 使用 MAVROS map 位姿与本包 Livox 外参，通过 Eigen 刚体变换得到 map 点云。
 3. 依次执行 `CropBox`、`VoxelGrid`、`StatisticalOutlierRemoval` 和 KdTree 欧氏聚类。
-4. 对每个簇检查垂直跨度、直径、半径和圆周残差，以最小二乘圆拟合中心，输出底面中心、半径和高度。
+4. 对每个簇检查垂直跨度、直径、半径和圆周残差，以最小二乘圆拟合中心；合并同一柱体的近中心纵向分片，输出底面中心、半径和高度。
 5. 独立 10 Hz 定时器持续发布结果。正常空帧为 `valid=true, obstacles=[]`；启动无输入、输入断流、位姿异常、全无效点或处理异常均为 `valid=false, obstacles=[]`。
 
 地面通过高度和柱区 ROI 过滤，墙体、门、环及视觉区通过 ROI 和形状约束排除。节点不订阅 `/gazebo/model_states`、`/mission/qr_text` 等测试真值。
@@ -24,7 +24,7 @@ source devel/setup.bash --extend
 roslaunch perception_pointcloud pointcloud.launch
 ```
 
-`mission_control/bringup.launch` 已引用 `pointcloud_node.py`。为保持包间接口不变，C++ target `pointcloud_node` 的输出文件保留该名称，不是 Python 脚本。
+C++ target 和可执行文件统一命名为 `pointcloud_node`。集成端应 include 本包 `pointcloud.launch`，由该 launch 加载参数并启动节点。
 
 ## Mock
 
@@ -67,6 +67,8 @@ catkin_test_results
 - `input_timeout=0.40`、`pose_timeout=0.50`：在下游 0.5 s 障碍物超时前主动失效。
 - `roi_*`、`ground_z`：map 系柱区和地面高度，不使用 world/map 固定平移代替位姿变换。
 - `voxel_leaf_size=0.03`：比第三关示例更细，避免半径 0.1 m 的柱子被过度降采样。
+- `denoise_enabled=true`：默认启用统计去噪；仅用于对照实验时可关闭。
 - `cluster_tolerance`、`min_cluster_points`、`min/max_radius`、`min/max_height`：聚类与圆柱筛选阈值。
+- `duplicate_center_distance=0.30`：合并中心距离不超过该值的圆柱分片，高度取较大值，其余参数按点数加权；设为 0 可关闭合并。
 
 实际 Livox 在接口采样时只有 publisher、没有收到消息，因此真实 frame、外参和检测参数仍需用 rosbag/仿真复核。

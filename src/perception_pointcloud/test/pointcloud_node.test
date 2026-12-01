@@ -1,5 +1,5 @@
 <launch>
-  <node pkg="perception_pointcloud" type="pointcloud_node.py"
+  <node pkg="perception_pointcloud" type="pointcloud_node"
         name="perception_pointcloud" output="screen">
     <rosparam file="$(find perception_pointcloud)/config/pointcloud.yaml" command="load"/>
     <rosparam param="sensor_xyz">[0.0, 0.0, 0.0]</rosparam>

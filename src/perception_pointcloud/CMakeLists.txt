@@ -31,10 +31,7 @@ add_library(obstacle_extractor src/obstacle_extractor.cpp)
 target_link_libraries(obstacle_extractor ${catkin_LIBRARIES} ${PCL_LIBRARIES})
 add_dependencies(obstacle_extractor ${catkin_EXPORTED_TARGETS})
 
-# Keep the established executable name used by mission_control/bringup.launch.
-# The executable itself is compiled from C++, despite its historical suffix.
 add_executable(pointcloud_node src/pointcloud_node.cpp)
-set_target_properties(pointcloud_node PROPERTIES OUTPUT_NAME "pointcloud_node.py")
 target_link_libraries(pointcloud_node obstacle_extractor ${catkin_LIBRARIES} ${PCL_LIBRARIES})
 add_dependencies(pointcloud_node ${catkin_EXPORTED_TARGETS})
 

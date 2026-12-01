@@ -8,7 +8,7 @@
 
 实现：复用第三关的 CropBox、VoxelGrid、统计去噪、KdTree 欧氏聚类管线，再执行圆柱拟合。算法位于 `src/obstacle_extractor.cpp`，ROS 节点位于 `src/pointcloud_node.cpp`，不得跨包 import 或读取其他包源码常量。
 
-C++ 可执行文件保留历史名称 `pointcloud_node.py`，以兼容 `mission_control/bringup.launch`；不要新增同名 Python 节点。
+C++ 可执行文件统一命名为 `pointcloud_node`；不要新增同名 Python 节点。集成通过本包 `pointcloud.launch` 启动。
 
 验证：`catkin_make` 必须通过。算法和 ROS 失败语义分别由 `test/obstacle_extractor_test.cpp`、`test/pointcloud_node_test.cpp` 覆盖。开发时用本包 mock 或仓库外 rosbag 验证，不依赖其他队员模块。
 

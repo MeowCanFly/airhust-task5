@@ -93,6 +93,8 @@ bool ObstacleExtractor::validate(std::string& error) const
     error = "invalid sensor range limits";
   else if (params_.voxel_leaf_size <= 0.0 || params_.cluster_tolerance <= 0.0)
     error = "voxel and cluster sizes must be positive";
+  else if (params_.duplicate_center_distance < 0.0)
+    error = "duplicate_center_distance must be non-negative";
   else if (params_.sor_mean_k < 2 || params_.sor_stddev <= 0.0)
     error = "invalid statistical-outlier settings";
   else if (params_.min_cluster_points < 3 || params_.max_input_points < 1)
@@ -183,13 +185,20 @@ bool ObstacleExtractor::extract(const Cloud& sensor_cloud,
     return true;
 
   Cloud::Ptr denoised(new Cloud);
-  pcl::StatisticalOutlierRemoval<pcl::PointXYZI> sor;
-  sor.setInputCloud(downsampled);
-  const int mean_k = std::min<int>(params_.sor_mean_k,
-                                   static_cast<int>(downsampled->size()) - 1);
-  sor.setMeanK(std::max(2, mean_k));
-  sor.setStddevMulThresh(params_.sor_stddev);
-  sor.filter(*denoised);
+  if (params_.denoise_enabled)
+  {
+    pcl::StatisticalOutlierRemoval<pcl::PointXYZI> sor;
+    sor.setInputCloud(downsampled);
+    const int mean_k = std::min<int>(params_.sor_mean_k,
+                                     static_cast<int>(downsampled->size()) - 1);
+    sor.setMeanK(std::max(2, mean_k));
+    sor.setStddevMulThresh(params_.sor_stddev);
+    sor.filter(*denoised);
+  }
+  else
+  {
+    *denoised = *downsampled;
+  }
   if (denoised->size() < static_cast<std::size_t>(params_.min_cluster_points))
     return true;
 
@@ -255,7 +264,29 @@ bool ObstacleExtractor::extract(const Cloud& sensor_cloud,
     cylinder.radius = radius;
     cylinder.height = height;
     cylinder.point_count = cluster.indices.size();
-    obstacles.push_back(cylinder);
+
+    bool merged = false;
+    if (params_.duplicate_center_distance > 0.0)
+    {
+      for (auto& existing : obstacles)
+      {
+        const double distance = std::hypot(existing.x - cylinder.x, existing.y - cylinder.y);
+        if (distance > params_.duplicate_center_distance)
+          continue;
+        const double total_points = static_cast<double>(existing.point_count + cylinder.point_count);
+        const double existing_weight = existing.point_count / total_points;
+        const double cylinder_weight = cylinder.point_count / total_points;
+        existing.x = existing_weight * existing.x + cylinder_weight * cylinder.x;
+        existing.y = existing_weight * existing.y + cylinder_weight * cylinder.y;
+        existing.radius = existing_weight * existing.radius + cylinder_weight * cylinder.radius;
+        existing.height = std::max(existing.height, cylinder.height);
+        existing.point_count += cylinder.point_count;
+        merged = true;
+        break;
+      }
+    }
+    if (!merged)
+      obstacles.push_back(cylinder);
   }
 
   std::sort(obstacles.begin(), obstacles.end(),

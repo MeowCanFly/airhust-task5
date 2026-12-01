@@ -27,9 +27,11 @@ struct ExtractorParams
   double min_range = 0.25;
   double max_range = 25.0;
   double voxel_leaf_size = 0.03;
+  bool denoise_enabled = true;
   int sor_mean_k = 12;
   double sor_stddev = 1.0;
   double cluster_tolerance = 0.22;
+  double duplicate_center_distance = 0.30;
   int min_cluster_points = 8;
   double min_vertical_span = 0.30;
   double min_height = 0.40;

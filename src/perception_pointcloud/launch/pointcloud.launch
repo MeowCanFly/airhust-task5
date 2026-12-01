@@ -7,7 +7,7 @@
   <arg name="mock_scenario" default="normal"/>
   <arg name="mock_yaw" default="0.3"/>
 
-  <node pkg="perception_pointcloud" type="pointcloud_node.py"
+  <node pkg="perception_pointcloud" type="pointcloud_node"
         name="perception_pointcloud" output="screen">
     <rosparam file="$(arg config)" command="load"/>
     <param name="cloud_topic" value="$(arg cloud_topic)"/>

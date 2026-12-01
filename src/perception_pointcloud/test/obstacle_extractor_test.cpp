@@ -141,6 +141,66 @@ TEST(ObstacleExtractor, FitsOneSidedCylinderArc)
   EXPECT_NEAR(0.1, obstacles[0].radius, 0.03);
 }
 
+TEST(ObstacleExtractor, MergesVerticallyFragmentedCylinder)
+{
+  Cloud complete;
+  addCylinder(complete, 3.0, 0.5);
+  Cloud fragmented;
+  for (const auto& point : complete)
+  {
+    if (point.z < 0.55 || point.z > 0.90)
+      fragmented.push_back(point);
+  }
+
+  ExtractorParams split_params;
+  split_params.duplicate_center_distance = 0.0;
+  ObstacleExtractor split_extractor(split_params);
+  std::vector<Cylinder> split_obstacles;
+  std::string error;
+  ASSERT_TRUE(split_extractor.extract(
+      fragmented, Eigen::Affine3f::Identity(), split_obstacles, error)) << error;
+  ASSERT_EQ(2u, split_obstacles.size());
+
+  ObstacleExtractor extractor;
+  std::vector<Cylinder> obstacles;
+  ASSERT_TRUE(extractor.extract(fragmented, Eigen::Affine3f::Identity(), obstacles, error))
+      << error;
+  ASSERT_EQ(1u, obstacles.size());
+  EXPECT_NEAR(3.0, obstacles[0].x, 0.03);
+  EXPECT_NEAR(0.5, obstacles[0].y, 0.03);
+  EXPECT_NEAR(0.1, obstacles[0].radius, 0.025);
+  EXPECT_NEAR(1.5, obstacles[0].height, 0.10);
+}
+
+TEST(ObstacleExtractor, KeepsDistinctColumnsSeparated)
+{
+  Cloud cloud;
+  addCylinder(cloud, 2.0, 0.0);
+  addCylinder(cloud, 2.5, 0.0);
+  ObstacleExtractor extractor;
+  std::vector<Cylinder> obstacles;
+  std::string error;
+  ASSERT_TRUE(extractor.extract(cloud, Eigen::Affine3f::Identity(), obstacles, error))
+      << error;
+  EXPECT_EQ(2u, obstacles.size());
+}
+
+TEST(ObstacleExtractor, CanDisableStatisticalDenoising)
+{
+  Cloud cloud;
+  addCylinder(cloud, 2.0, 0.0);
+  ExtractorParams params;
+  params.denoise_enabled = false;
+  ObstacleExtractor extractor(params);
+  std::vector<Cylinder> obstacles;
+  std::string error;
+  ASSERT_TRUE(extractor.extract(cloud, Eigen::Affine3f::Identity(), obstacles, error))
+      << error;
+  ASSERT_EQ(1u, obstacles.size());
+  EXPECT_NEAR(2.0, obstacles[0].x, 0.03);
+  EXPECT_NEAR(0.0, obstacles[0].y, 0.03);
+}
+
 TEST(ObstacleExtractor, EmptyScanIsValid)
 {
   Cloud cloud;

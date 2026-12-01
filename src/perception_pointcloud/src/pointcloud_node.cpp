@@ -57,9 +57,11 @@ private:
     LOAD_PARAM(min_range);
     LOAD_PARAM(max_range);
     LOAD_PARAM(voxel_leaf_size);
+    LOAD_PARAM(denoise_enabled);
     LOAD_PARAM(sor_mean_k);
     LOAD_PARAM(sor_stddev);
     LOAD_PARAM(cluster_tolerance);
+    LOAD_PARAM(duplicate_center_distance);
     LOAD_PARAM(min_cluster_points);
     LOAD_PARAM(min_vertical_span);
     LOAD_PARAM(min_height);
