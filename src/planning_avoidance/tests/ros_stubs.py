@@ -220,6 +220,12 @@ def _make_rospy():
     rospy.set_param = lambda name, value: PARAMS.__setitem__(name, value)
     rospy.is_shutdown = lambda: False
     rospy.spin = lambda: None
+    rospy.signal_shutdown = lambda *a, **k: None
+
+    def _sleep(d):
+        advance(d.to_sec() if hasattr(d, "to_sec") else float(d))
+
+    rospy.sleep = _sleep
     rospy.loginfo = lambda msg, *a: _log("info", msg, *a)
     rospy.logwarn = lambda msg, *a: _log("warn", msg, *a)
     rospy.logerr = lambda msg, *a: _log("err", msg, *a)
