@@ -7,6 +7,9 @@
   <arg name="confidence" default="0.5"/>
   <arg name="device" default="cpu"/>
   <arg name="ground_z" default="0.0"/>
+  <arg name="passage_enabled" default="true"/>
+  <arg name="passage_map_offset" default="[9.5, 4.0, 0.0]"/>
+  <arg name="gate_center_height" default="1.0"/>
 
   <node pkg="perception_vision" type="vision_node.py" name="perception_vision" output="screen">
     <param name="image_topic" value="$(arg image_topic)"/>
@@ -14,6 +17,9 @@
     <param name="pose_topic" value="$(arg pose_topic)"/>
     <param name="result_topic" value="$(arg result_topic)"/>
     <param name="pad_enabled" value="true"/>
+    <param name="passage_enabled" value="$(arg passage_enabled)"/>
+    <rosparam param="passage_map_offset" subst_value="true">$(arg passage_map_offset)</rosparam>
+    <param name="gate_center_height" value="$(arg gate_center_height)"/>
     <param name="pad_model_path" value="$(arg model_path)"/>
     <param name="pad_confidence" value="$(arg confidence)"/>
     <param name="pad_device" value="$(arg device)"/>

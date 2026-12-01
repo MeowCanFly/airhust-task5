@@ -27,6 +27,7 @@ install(FILES scripts/qr_geometry.py
 install(FILES
   scripts/detectors/__init__.py
   scripts/detectors/pad.py
+  scripts/detectors/passage.py
   scripts/detectors/qr.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}/detectors)
 install(DIRECTORY launch/
@@ -41,6 +42,9 @@ if(CATKIN_ENABLE_TESTING)
   catkin_install_python(PROGRAMS test/qr_node.py
     DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
   add_rostest(test/qr_node.test)
+  catkin_install_python(PROGRAMS test/passage_node.py
+    DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+  add_rostest(test/passage_node.test)
   execute_process(
     COMMAND ${PYTHON_EXECUTABLE} -c "import ultralytics"
     RESULT_VARIABLE ULTRALYTICS_IMPORT_RESULT
