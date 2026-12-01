@@ -5,9 +5,13 @@
 > 供点云 / 视觉 / 避障三个方向做离线开发与回归。
 > 本文是集成方向维护的基线文档，不是接口契约；接口定义以 `docs/interfaces.md` 为准。
 
+> **状态：草案，M2 尚未完成。** seed42.bag 未录到 Livox 点云，其余 bag 的点云与完整元数据待核对；
+> 实测频率仍待补齐。本文暂不作为 #9 完成依据，收口前需补齐上述项目。
+
 ## 1. 仿真环境
 
-- 镜像 / 环境：Ubuntu 20.04 + ROS Noetic + PX4 SITL + Gazebo Classic
+- 镜像 / 环境：Ubuntu 20.04 + ROS Noetic + PX4 SITL + Gazebo Classic。
+  术语区分：Livox 是激光雷达品牌，Ubuntu 是 Linux 发行版，ROS 是中间件，Gazebo 是仿真器。
 - 启动命令：
 
 ```bash
@@ -24,9 +28,9 @@ roslaunch airhust_complete_mission mission.launch gui:=false interactive:=false 
 
 | Topic | 消息类型 | frame | 配置频率 | 实测频率 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| /usb_cam/image_raw | sensor_msgs/Image | down::camera_link | 30 Hz | 待填（实测约 30 Hz） | 640×480，正常 |
+| /usb_cam/image_raw | sensor_msgs/Image | down::camera_link | 30 Hz | 待填 | 640×480，正常 |
 | /usb_cam/camera_info | sensor_msgs/CameraInfo | down::camera_link | 30 Hz | 待填 | 与图像配套 |
-| /livox/lidar | livox_ros_driver2/CustomMsg | 待核实（预期 laser_livox） | 10 Hz | 0 Hz | **无数据**，见第 5 节 |
+| /livox/lidar | livox_ros_driver2/CustomMsg | 待核实（预期 laser_livox） | 10 Hz | 0 Hz | seed42.bag 未录到，可用性待排查 |
 | /livox/imu | sensor_msgs/Imu | imu_base_link | 200 Hz | 待填 | 正常 |
 | /mavros/local_position/pose | geometry_msgs/PoseStamped | map | MAVROS 默认 | 待填 | 正常 |
 | /mavros/state | mavros_msgs/State | — | MAVROS 默认 | 待填 | 正常 |
@@ -37,8 +41,9 @@ roslaunch airhust_complete_mission mission.launch gui:=false interactive:=false 
 Livox 相对 `base_link` 位于 `(-0.025, 0, 0.13)`。
 
 坐标转换：`x_map ≈ x_world + 9.5`，`y_map ≈ y_world + 4`（Gazebo world 为测试真值）。
+注意：改变出生点 / 初始位姿后，不得沿用默认 map 偏移，需重新换算。
 
-填表命令（在仿真运行时）：
+实测频率填表命令（仿真运行时，每条跑 10 秒）：
 
 ```bash
 timeout 10s rostopic hz /usb_cam/image_raw
@@ -46,19 +51,26 @@ timeout 10s rostopic hz /usb_cam/camera_info
 timeout 10s rostopic hz /livox/imu
 timeout 10s rostopic hz /mavros/local_position/pose
 timeout 10s rostopic hz /mavros/state
+```
+
+frame 核对：
+
+```bash
 rosrun tf tf_echo base_link down::camera_link
 rosrun tf tf_echo map base_link
+rostopic echo -n1 /livox/imu | grep frame_id
 ```
 
 ## 3. 公共 rosbag 数据集
 
 存放位置：VM 的 `~/datasets/airhust_task5/`（仓库外，禁止提交大文件）。
+获取方式：当前为该 VM 本地路径，尚未上传到共享盘；三人若需使用请向集成负责人索取拷贝。
 
-| 文件 | 大小 | 时长 | seed | 二维码真值 |
-| --- | --- | --- | --- | --- |
-| seed42.bag | 860 MB | 32.2 s | 42 | doubao |
-| seed7.bag | 1.1 GB | 待填 | 7 | qianwen |
-| seed2026.bag | 1.3 GB | 待填 | 2026 | 待填 |
+| 文件 | 大小 | 时长 | seed | 二维码真值 | SHA-256 |
+| --- | --- | --- | --- | --- | --- |
+| seed42.bag | 860 MB | 32.2 s | 42 | doubao | 待填 |
+| seed7.bag | 1.1 GB | 待填 | 7 | qianwen | 待填 |
+| seed2026.bag | 1.3 GB | 待填 | 2026 | 待填 | 待填 |
 
 录制 topic：
 
@@ -77,16 +89,35 @@ seed42.bag 实测消息数（9387 条）：
 | /mavros/local_position/pose | 968 |
 | /mavros/state | 33 |
 | /tf_static | 1 |
-| /livox/lidar | 0（无数据） |
+| /livox/lidar | 0（未录到，原因待排查） |
 | /mission/qr_text | 0（见第 5 节） |
-| /tf | 0（见第 5 节） |
+| /tf | 0（原因待排查） |
 
-数据集核对命令：
+seed7 / seed2026 的完整 topic 计数待填（执行 `rosbag info` 后补）。
+
+**场景覆盖限制**：三个 bag 均在默认出生点 `(-9.5, -4, 0.1)` 静止录制，
+无人机未起飞、未移动，**不包含穿越门 / 环、二维码与图片识别的飞行轨迹**。
+仅可用于静态传感器数据回放与坐标系核对，不能用于验证穿门闭环。
+
+元数据与完整性核对命令：
 
 ```bash
 ls -lh ~/datasets/airhust_task5/
-rosbag info ~/datasets/airhust_task5/seed42.bag
+for b in seed42 seed7 seed2026; do rosbag info ~/datasets/airhust_task5/$b.bag; done
+sha256sum ~/datasets/airhust_task5/*.bag
+rostopic echo -b ~/datasets/airhust_task5/seed42.bag -n1 /tf_static
 ```
+
+确认 `/tf_static` 那条消息是否真的包含相机外参后再下结论。
+
+离线回放（回放前需开启仿真时钟）：
+
+```bash
+rosparam set use_sim_time true
+rosbag play --clock ~/datasets/airhust_task5/seed42.bag
+```
+
+版本信息待填：代码 commit `______`，PX4 版本 `______`，Gazebo 版本 `______`。
 
 ## 4. 布局真值
 
@@ -104,49 +135,67 @@ rosbag info ~/datasets/airhust_task5/seed42.bag
 用途：三个方向的离线验证参照——点云对柱子坐标、视觉对二维码与图片位置、
 避障对障碍物与碰撞判断。
 
-复现验证（去掉时间戳后比较）：
+复现验证（去掉时间戳、并先确认日志非空，避免空日志误判）：
 
 ```bash
-a=$(grep -m1 'LAYOUT seed' /tmp/seed42_a.log | sed 's/.*LAYOUT seed/LAYOUT seed/')
-b=$(grep -m1 'LAYOUT seed' /tmp/seed42_b.log | sed 's/.*LAYOUT seed/LAYOUT seed/')
-c=$(grep -m1 'LAYOUT seed' /tmp/seed7.log | sed 's/.*LAYOUT seed/LAYOUT seed/')
-[ "$a" = "$b" ] && echo 'same-seed OK'
-[ "$a" != "$c" ] && echo 'diff-seed OK'
+set -euo pipefail
+layout() { grep -m1 "LAYOUT seed=$2 " "$1" | sed 's/.*LAYOUT seed/LAYOUT seed/'; }
+a=$(layout /tmp/seed42_a.log 42)
+b=$(layout /tmp/seed42_b.log 42)
+c=$(layout /tmp/seed7.log 7)
+test -n "$a" && test -n "$b" && test -n "$c"
+[[ "$a" == "$b" ]]
+[[ "$a" != "$c" ]]
+echo 'same-seed OK; diff-seed OK'
 ```
 
 ## 5. 已知问题
 
-- **`/livox/lidar` 无数据**：VM 中 Livox Gazebo 插件只加载了 IMU（`topicName=/livox/imu`），
-  lidar 插件未启动，bag 中 0 条消息。点云方向暂时只能用 mock 或自备数据源。
-  曾出现插件把 `/livox/lidar` 当节点名导致 `InvalidNodeNameException` 崩溃的情况。
-- **`/mission/qr_text` 0 条**：`spawner` 是一次性脚本，发布后进程退出，latch 消息随之消失，
-  record 启动时已收不到。二维码真值以 `layout_truth.txt` 的 `qr=` 字段为准。
-- **`/tf` 0 条 / `/tf_static` 1 条**：飞机静止悬停，无动态 TF 变化；相机静态外参在
-  `/tf_static` 那条消息中。
+- **`/livox/lidar` 0 条**：目前仅确认 seed42.bag 未录到点云，**尚不能断定 lidar 插件未启动**。
+  接口契约记载该 topic 曾有 publisher。需结合启动日志、模型 SDF、`rostopic info`、
+  `rosnode info` 排查；消息类型不匹配不会导致 `rosbag record` 无法录制。
+  有效公共点云 bag 补齐前，点云方向使用 mock 数据，**M2 点云录制项尚未完成**。
+  历史排查记录见 #9 issue。
+- **`/mission/qr_text` 0 条**：`spawner` 以 `latch=true` 发布一次后退出。
+  ROS1 latch 由发布端保存，发布端退出后，后启动的 record 无法取得该消息；
+  若 record 在发布前已订阅则可以录到。真值以对应 seed 的 `layout_truth.txt` 为准。
+- **`/tf` 0 条 / `/tf_static` 1 条**：原因待排查；飞机静止并不意味着动态 TF 应停止发布。
+  需检查 TF broadcaster（注意 `/mavros/local_position/tf/send` 为 false），
+  并确认 `/tf_static` 消息实际包含的坐标变换。
 - **`gzclient` 崩溃**：用 `gui:=false` 规避。
 
 ## 6. 门 / 环可观测性与主线选择
 
-> 待补：用下视相机在门区 / 环区上方悬停录图，判断哪个可稳定观测，给出主线选门还是选环的依据。
-> 结论确定后同步给视觉负责人 @Citrate657（其门环检测 issue #13 依赖此结论）。
+已有仿真回放与 SITL 结果见 `src/perception_vision/README.md`，结论直接引用，不重复造：
 
-门区参考位姿（Gazebo world 坐标，通过 launch 的 x/y/z 参数设置）：
+- 回放：110 帧覆盖三种门型、同帧双门、不同高度和横向偏移；56 个有效门观测、
+  14 个有效环观测的水平位置最大误差分别为 2.2 cm 和 3.5 cm。
+- 门：机体高度 1.8–2.7 m、门前 0.5–1.0 m、横向偏差约 0.3 m 内可稳定定位；
+  接近门平面（距平面 < 0.12 m）时大量失锁。
+- 环：机体高度 2.0–2.7 m、环前 0.6–0.9 m 可定位；接近环心高度时经常失锁。
+- **主线选择：优先穿门，方环保留为备选。** 整段闭环穿越的持续可见性仍待验证，
+  且 `visible=false` 即暂停的接口需在穿门闭环中解决贴近门平面失锁问题。
+
+seed42 门环真值（来自第 4 节）：
+
+- 第一门 `x=-0.889`，门型 2（右门），通道 y∈[-3, -2]，中心 y=-2.5
+- 第二门 `x=2.0`，门型 1（中门），通道 y∈[-2, -1]，中心 y=-1.5
+- 方环中心 `(-0.39, -5.08)`
+
+采样位姿（Gazebo world 坐标，通过 launch 的 x/y/z 参数设置；**仅为采图位姿，不是穿越轨迹**）：
 
 ```bash
-roslaunch airhust_complete_mission mission.launch gui:=false interactive:=false seed:=42 x:=-1.0 y:=-1.5 z:=1.2
+# 第一门前（x=-0.889 前方约 0.6 m，对准通道中心 y=-2.5）
+roslaunch airhust_complete_mission mission.launch gui:=false interactive:=false seed:=42 \
+  x:=-1.5 y:=-2.5 z:=2.2
+
+# 方环前（环心 x=-0.39 前方约 0.7 m）
+roslaunch airhust_complete_mission mission.launch gui:=false interactive:=false seed:=42 \
+  x:=-1.1 y:=-5.08 z:=2.2
 ```
 
-环区参考位姿：
-
-```bash
-roslaunch airhust_complete_mission mission.launch gui:=false interactive:=false seed:=42 x:=0.0 y:=-4.5 z:=1.2
-```
-
-判断依据：按 `fx=385`、640×480、高度 1.2 m 估算，画面覆盖约 2.0 m × 1.5 m。
-门宽 1 m、环内径 1 m × 0.75 m 都能装下，但环的垂直余量较小。
-换 2–3 个 seed 覆盖不同门型，记录每个门 / 环在画面里能稳定看到的最大距离与横向偏差。
-
-**结论（待填）**：
+上述结论来自视觉方向的离线回放与预设采样点 SITL，不是本 bag 的产物；
+当前公共 bag 不含飞行观测，门环持续可观测性需在 #11 / #12 闭环测试中补齐。
 
 ## 7. 视觉模型获取位置
 
