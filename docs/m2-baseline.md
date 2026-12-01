@@ -6,7 +6,8 @@
 > 本文是集成方向维护的基线文档，不是接口契约；接口定义以 `docs/interfaces.md` 为准。
 
 > **状态：草案，M2 尚未完成。** seed42.bag 未录到 Livox 点云，其余 bag 的点云与完整元数据待核对；
-> 实测频率仍待补齐。本文暂不作为 #9 完成依据，收口前需补齐上述项目。
+> 传感器实测频率已补齐（2026-12-01，seed=42）。本文暂不作为 #9 完成依据，
+> 收口前仍需补齐点云 bag、其余 bag 元数据与门环闭环观测验证。
 
 ## 1. 仿真环境
 
@@ -28,12 +29,12 @@ roslaunch airhust_complete_mission mission.launch gui:=false interactive:=false 
 
 | Topic | 消息类型 | frame | 配置频率 | 实测频率 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| /usb_cam/image_raw | sensor_msgs/Image | down::camera_link | 30 Hz | 待填 | 640×480，正常 |
-| /usb_cam/camera_info | sensor_msgs/CameraInfo | down::camera_link | 30 Hz | 待填 | 与图像配套 |
+| /usb_cam/image_raw | sensor_msgs/Image | down::camera_link | 30 Hz | ≈30 Hz（末值 32.8，窗口 30–33.9） | 640×480，正常 |
+| /usb_cam/camera_info | sensor_msgs/CameraInfo | down::camera_link | 30 Hz | ≈30 Hz（末值 29.99） | 与图像配套 |
 | /livox/lidar | livox_ros_driver2/CustomMsg | 待核实（预期 laser_livox） | 10 Hz | 0 Hz | seed42.bag 未录到，可用性待排查 |
-| /livox/imu | sensor_msgs/Imu | imu_base_link | 200 Hz | 待填 | 正常 |
-| /mavros/local_position/pose | geometry_msgs/PoseStamped | map | MAVROS 默认 | 待填 | 正常 |
-| /mavros/state | mavros_msgs/State | — | MAVROS 默认 | 待填 | 正常 |
+| /livox/imu | sensor_msgs/Imu | imu_base_link | 200 Hz | ≈200 Hz（末值 199.98） | 正常 |
+| /mavros/local_position/pose | geometry_msgs/PoseStamped | map | MAVROS 默认 | ≈30 Hz（末值 29.99） | 正常 |
+| /mavros/state | mavros_msgs/State | — | MAVROS 默认 | ≈1 Hz（末值 1.12） | 正常 |
 
 相机内参：`fx = fy = 385.360084`，`cx = 320.5`，`cy = 240.5`；
 畸变：`[0.01401476, 0.01596416, -0.00489736, 0.00298071, 0.25648364]`。
@@ -52,6 +53,16 @@ timeout 10s rostopic hz /livox/imu
 timeout 10s rostopic hz /mavros/local_position/pose
 timeout 10s rostopic hz /mavros/state
 ```
+
+实测记录（2026-12-01，seed=42，`timeout 10s rostopic hz` 末值）：
+
+| Topic | 末值 | 备注 |
+| --- | --- | --- |
+| /usb_cam/image_raw | 32.836 Hz | 窗口内 30.1–33.9 Hz 波动 |
+| /usb_cam/camera_info | 29.989 Hz | 稳定 ≈30 Hz |
+| /livox/imu | 199.979 Hz | 稳定 ≈200 Hz |
+| /mavros/local_position/pose | 29.995 Hz | 稳定 ≈30 Hz |
+| /mavros/state | 1.117 Hz | 随后 `no new messages`，≈1 Hz |
 
 frame 核对：
 
