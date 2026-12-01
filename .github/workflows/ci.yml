@@ -18,7 +18,7 @@ jobs:
         working-directory: ws
         run: |
           # Use the Ubuntu mirror intended for Azure-hosted runners.
-          sed -i -E 's|http://(archive|security)\.ubuntu\.com/ubuntu|https://azure.archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list
+          sed -i -E 's#http://(archive|security)[.]ubuntu[.]com/ubuntu#https://azure.archive.ubuntu.com/ubuntu#g' /etc/apt/sources.list
           # Apply the same download policy to APT calls made by rosdep.
           cat > /etc/apt/apt.conf.d/99-ci-downloads <<'EOF'
           Acquire::Retries "5";
