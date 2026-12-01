@@ -85,9 +85,12 @@ x 范围与留口按 `docs/task-breakdown.md` §3.1 区域划分；y 范围按�
 scripts/apf_core.py        纯数学 APF（柱/墙/边界/切向/逃逸）
 scripts/avoidance_node.py  ROS 节点（状态感知、超时悬停、唯一 setpoint 流）
 scripts/mock_inputs.py     开发 mock（normal/empty/invalid/stop 四类语义）
+scripts/selfcheck.py       集成自检（真实 ROS 传输，逐项 PASS/FAIL，#11 首轮联调）
 launch/avoidance.launch    单独启动，全部参数暴露为 arg
+launch/selfcheck.launch    一键自检（avoidance_node + selfcheck，仅需 roscore）
 tests/test_apf_core.py     30 项核心单测
 tests/test_avoidance_node.py  33 项节点契约单测（ROS 桩，无 roscore）
+tests/test_selfcheck.py    22 项自检单测（判定函数 + mock 消息 + 投递 wiring）
 tests/test_layout_regression.py  上游 100 布局 × 5 航线离线回归
 tests/ros_stubs.py         最小 ROS 桩
 ```
@@ -108,8 +111,37 @@ rosrun planning_avoidance mock_inputs.py _mode:=stop      # 5 s 后停发 → �
 # 单测（不需要 roscore / gazebo）
 python3 src/planning_avoidance/tests/test_apf_core.py
 python3 src/planning_avoidance/tests/test_avoidance_node.py
+python3 src/planning_avoidance/tests/test_selfcheck.py
 python3 src/planning_avoidance/tests/test_layout_regression.py
 ```
+
+### 集成自检（#11 首轮联调，一条命令）
+
+```bash
+# 仅需 roscore，不需要 mavros / Gazebo / 其他方向的包。
+# 自检自己发布 mock 位姿，**不要在真实 mavros 运行时使用**。
+roslaunch planning_avoidance selfcheck.launch
+```
+
+逐项验证并打印 PASS/FAIL：有效障碍绕行、有效空列表照常飞、valid=false 悬停、
+障碍超时悬停、SAFE_HOLD 保持、GATE_CROSS 低速。全部通过退出码 0，任一失败 1；
+结果日志写入 `/tmp/avoidance_selfcheck.log`（路径在输出末尾打印）。
+
+### VM bag 回放（真实位姿链路，待 VM 执行）
+
+公共样本 `seed42-livox.bag`（GitHub Release `m2-sim-data-v1`，约 51 MB，
+151 帧 Livox + 450 条 MAVROS 位姿 + TF，出生点静态样本，SHA-256 见 #9）：
+
+```bash
+# 终端 1：避障节点（不发布 mock 位姿，用 bag 的真实 /mavros/local_position/pose）
+roslaunch planning_avoidance avoidance.launch
+# 终端 2：回放（--clock 配合节点 use_sim_time；bag 无 /pointcloud/obstacles，
+#         障碍语义仍需 mock 或点云包回放，见 #8）
+rosbag play --clock seed42-livox.bag
+```
+
+bag 仅含原始 `/livox/lidar` 与位姿，**不含** `/pointcloud/obstacles`、
+`/mission/goal`、`/mission/state`；它验证位姿订阅与出流，障碍三态用自检/mock 覆盖。
 
 布局回归数据源是上游 `airhust_complete_mission/scripts/pillar_layouts.json`
 （**仅测试数据**，节点运行时不读其他包任何文件）；找不到自动跳过，
@@ -150,6 +182,8 @@ python3 src/planning_avoidance/tests/test_layout_regression.py
 - `test_apf_core.py`：**30 项通过**（引力/斥力/限幅/z 判定/切向/逃逸/墙/边界/20 组随机柱列）。
 - `test_avoidance_node.py`：**33 项通过**（valid 语义、四类输入、超时、锁存目标、
   低速、状态保持、type_mask、ENU 直发、边界夹取、**从不创建服务代理**）。
+- `test_selfcheck.py`：**22 项通过**（判定函数边界、mock 消息 center 字段/valid 语义、
+  桩投递 wiring 下三种输入真实驱动节点）。
 - `test_layout_regression.py`：上游 **100 布局 × 5 航线 = 500/500 通过**，
   柱面最小间距 **0.227 m**、墙面最小间距 **0.510 m**，平均用时 10.7 s。
 - 全部脚本 `ast.parse(feature_version=(3,8))` 通过；launch/package.xml XML 合法。

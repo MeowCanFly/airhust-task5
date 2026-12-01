@@ -17,6 +17,7 @@ catkin_package(
 catkin_install_python(PROGRAMS
   scripts/avoidance_node.py
   scripts/mock_inputs.py
+  scripts/selfcheck.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 
@@ -40,4 +41,5 @@ if(CATKIN_ENABLE_TESTING)
   catkin_add_nosetests(tests/test_apf_core.py)
   catkin_add_nosetests(tests/test_avoidance_node.py)
   catkin_add_nosetests(tests/test_layout_regression.py)
+  catkin_add_nosetests(tests/test_selfcheck.py)
 endif()

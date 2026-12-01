@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<!-- 避障集成自检（#11 首轮联调）：只需 roscore，不需要 mavros/Gazebo/其他包。
+     自检节点自己发布 mock 位姿，**不要在真实 mavros 运行时使用**。
+     全部通过退出码 0，任一失败退出码 1；日志路径在输出末尾打印。 -->
+<launch>
+    <node pkg="planning_avoidance" type="avoidance_node.py"
+          name="planning_avoidance" output="screen"/>
+    <node pkg="planning_avoidance" type="selfcheck.py"
+          name="avoidance_selfcheck" output="screen" required="true"/>
+</launch>
