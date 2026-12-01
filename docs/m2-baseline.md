@@ -7,7 +7,7 @@
 
 > **状态：草案，M2 尚未完成。** 三个 bag 均未录到 Livox 点云；传感器实测频率、bag 元数据与 SHA-256 已补齐
 > （2026-12-01，seed=42）。本文暂不作为 #9 完成依据，
-> 收口前仍需补齐有效点云 bag、Gazebo 版本号与门环闭环观测验证。
+> 收口前仍需补齐有效点云 bag 与门环闭环观测验证。
 
 ## 1. 仿真环境
 
@@ -146,7 +146,7 @@ rosbag play --clock ~/datasets/airhust_task5/seed42.bag
 | --- | --- |
 | 代码（录制 bag 时所在分支） | `9207e4a`，`main` |
 | PX4 | `v1.13.0-beta1-1259-g79c55614d8`（commit `79c55614d8`） |
-| Gazebo | `gzserver --versions` 无输出，待用 `gazebo --version` 补测 |
+| Gazebo | `11.15.1`（Gazebo Classic） |
 
 ## 4. 布局真值
 
