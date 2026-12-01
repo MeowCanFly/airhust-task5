@@ -335,7 +335,8 @@ class TestSpeedAndLimits(unittest.TestCase):
         self.assertLessEqual(last_sp().position.x, 16.5 - 0.05 + 1e-9)
 
     def test_wall_repulsion_active(self):
-        # 默认墙体：跳关通道隔墙 y[-2.1,-1.9]，从上方朝墙飞应被顶住
+        # 默认墙体：跳关通道隔墙 y[-2.2,-2.0]（上游 SDF 墙中心 world y=-6.1），
+        # 从上方朝墙飞应被顶住
         node = make_node()
         feed_pose(3.0, -1.5, 1.2)
         feed_state("RETURN_CORRIDOR")
@@ -368,24 +369,21 @@ class TestOutputFormat(unittest.TestCase):
         self.assertAlmostEqual(sp.position.y, 0.0, places=6)
         self.assertGreater(sp.position.z, 0.0)
 
-    def test_ned_conversion(self):
-        node = make_node({"~output_frame": "ned"})
+    def test_enu_y_axis_flight(self):
+        # 朝 +y(ENU) 飞：输出仍按 ENU 直发（ENU→NED 由 MAVROS 完成，
+        # PR #36 评审：节点不得预转换，否则 local_cb 双重转换）
+        node = make_node()
         feed_pose(1.0, 2.0, 1.2)
         feed_state()
-        feed_goal(1.0, 6.0, 1.2)    # 目标在 +y（ENU）
+        feed_goal(1.0, 6.0, 1.2)
         feed_obstacles()
         tick()
         sp = last_sp()
-        # NED: 位置 (N,E,D)=(y,x,-z)；朝 +y(ENU) 飞 → N 向速度为正
-        self.assertGreater(sp.velocity.x, 0.0)
-        self.assertLess(sp.position.z, 0.0)
-        # NED x = ENU y 的 lead 外推：2.0 + vy_enu*lead = 2.0 + vx_ned*0.35
-        self.assertAlmostEqual(sp.position.x, 2.0 + sp.velocity.x * 0.35,
+        self.assertGreater(sp.velocity.y, 0.0)   # ENU +y 速度原样发出
+        self.assertAlmostEqual(sp.velocity.x, 0.0, places=6)
+        self.assertGreater(sp.position.z, 0.0)   # 高度不做取反
+        self.assertAlmostEqual(sp.position.y, 2.0 + sp.velocity.y * 0.35,
                                places=6)
-
-    def test_invalid_output_frame_falls_back(self):
-        node = make_node({"~output_frame": "body"})
-        self.assertEqual(node._output_frame, "enu")
 
 
 class TestWallAndBoundsParams(unittest.TestCase):
@@ -394,6 +392,11 @@ class TestWallAndBoundsParams(unittest.TestCase):
         node = make_node()
         self.assertEqual(len(node._walls), 3)
         self.assertAlmostEqual(node._walls[0].xmin, 0.5)
+        # 底部两段隔墙 y 范围按上游 SDF 墙中心换算（PR #36 评审）
+        self.assertAlmostEqual(node._walls[0].ymin, -2.2)
+        self.assertAlmostEqual(node._walls[0].ymax, -2.0)
+        self.assertAlmostEqual(node._walls[1].ymin, -2.2)
+        self.assertAlmostEqual(node._walls[1].ymax, -2.0)
         self.assertAlmostEqual(node._walls[2].ymin, 0.9)
 
     def test_custom_walls(self):

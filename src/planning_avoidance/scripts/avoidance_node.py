@@ -14,8 +14,8 @@
   - 本节点是 /mavros/setpoint_raw/local 的唯一发布者。
   - set_mode / arming / land 全部由 mission_control 调用，本节点**不调用任何
     mavros 服务**，只保证 OFFBOARD 请求前 setpoint 流已持续稳定。
-  - 场地边界与静态墙体由本包参数配置（契约 §6），默认值按
-    docs/task-breakdown.md §3.1 的 map 区域推导，见 README。
+  - 场地边界与静态墙体由本包参数配置（契约 §6），x 范围按
+    docs/task-breakdown.md §3.1 区域划分，y 范围按上游 SDF 墙中心换算，见 README。
   - 不修改感知目标、不决定任务阶段；阶段由 /mission/state 告知。
 
 安全行为（契约 §5）：
@@ -72,13 +72,14 @@ DEFAULT_POSE_TOPIC = "/mavros/local_position/pose"
 DEFAULT_MAVROS_STATE_TOPIC = "/mavros/state"
 DEFAULT_SETPOINT_TOPIC = "/mavros/setpoint_raw/local"
 
-# 静态墙体默认值（map 系），按 docs/task-breakdown.md §3.1 区域划分推导：
-#   避障区(y>=-2)与跳关通道(y<=-2)隔墙，x 0.5~6.5，过渡区 x 6.5~7.5 留口
-#   穿环区与跳关通道隔墙，x 7.5~11.5，过渡区 x 11.5~12.5 留口
-#   穿门区(y>=1)与穿环区(y<=1)隔墙，x 7.5~11.5
+# 静态墙体默认值（map 系）：x 范围与留口按 docs/task-breakdown.md §3.1 区域划分，
+# y 范围按上游 SDF 实际墙中心换算（PR #36 评审同步）：
+#   避障区↔跳关通道隔墙：SDF 中心 world y=-6.1、厚 0.2 → map y[-2.2,-2.0]，x 0.5~6.5
+#   穿环区↔跳关通道隔墙：同上，x 7.5~11.5（过渡区 x 11.5~12.5 留口）
+#   穿门区↔穿环区隔墙：SDF 中心 world y=-3 → map y[0.9,1.1]，x 7.5~11.5
 # 格式 "xmin,xmax,ymin,ymax[,zmin,zmax]"，分号分隔；墙高默认 0~2 m。
-DEFAULT_WALLS = ("0.5,6.5,-2.1,-1.9,0,2;"
-                 "7.5,11.5,-2.1,-1.9,0,2;"
+DEFAULT_WALLS = ("0.5,6.5,-2.2,-2.0,0,2;"
+                 "7.5,11.5,-2.2,-2.0,0,2;"
                  "7.5,11.5,0.9,1.1,0,2")
 # 场地边界（map 系）：x -0.5~16.5，y -4~4（task-breakdown §3.1）
 DEFAULT_BOUNDS = "-0.5,16.5,-4.0,4.0"
@@ -183,11 +184,9 @@ class AvoidanceNode(object):
             s.strip() for s in str(rospy.get_param(
                 "~low_speed_states", "GATE_CROSS,RING_CROSS")).split(",")
             if s.strip())
-        # enu: 直接发 map(ENU)，由 mavros 做 ENU→NED；ned: 本节点自己转
-        self._output_frame = str(rospy.get_param("~output_frame", "enu")).lower()
-        if self._output_frame not in ("enu", "ned"):
-            rospy.logwarn("~output_frame=%s 无效，回退 enu", self._output_frame)
-            self._output_frame = "enu"
+        # 输出统一 map(ENU)：MAVROS local_cb 对非 BODY 帧一律做 ENU→NED
+        # （mavros 1.20.1 setpoint_raw.cpp L181-189），本节点不得预转换，
+        # 否则双重转换导致横轴/高度错误（PR #36 评审结论，不提供 ned 选项）。
 
         # 场地边界与静态墙体（契约 §6 由本包参数负责）
         self._walls = _parse_walls(rospy.get_param("~walls", DEFAULT_WALLS))
@@ -406,15 +405,10 @@ class AvoidanceNode(object):
                         | PositionTarget.IGNORE_AFZ
                         | PositionTarget.IGNORE_YAW_RATE)
 
-        if self._output_frame == "ned":
-            # (N, E, D) = (y, x, -z)，yaw_ned = pi/2 - yaw_enu
-            px, py, pz = pos_sp[1], pos_sp[0], -pos_sp[2]
-            vx, vy, vz = vel[1], vel[0], -vel[2]
-            sp.yaw = _normalize_angle(math.pi / 2.0 - yaw)
-        else:
-            px, py, pz = pos_sp
-            vx, vy, vz = vel
-            sp.yaw = _normalize_angle(yaw)
+        # 统一 ENU 输出，ENU→NED 由 MAVROS 完成（见 __init__ 中说明）
+        px, py, pz = pos_sp
+        vx, vy, vz = vel
+        sp.yaw = _normalize_angle(yaw)
 
         sp.position.x = px
         sp.position.y = py

@@ -20,16 +20,15 @@
     <arg name="pose_timeout" default="0.5"/>
     <arg name="obstacle_timeout" default="0.5"/>
     <arg name="state_timeout" default="2.0"/>
-    <!-- enu: 由 mavros 做 ENU→NED；ned: 本节点自己转 -->
-    <arg name="output_frame" default="enu"/>
+    <!-- 输出统一 ENU，ENU→NED 由 MAVROS 完成（PR #36 评审：不提供 ned 预转换） -->
 
     <!-- 速度与低速状态 -->
     <arg name="v_max" default="0.8"/>
     <arg name="low_v_max" default="0.3"/>
     <arg name="low_speed_states" default="GATE_CROSS,RING_CROSS"/>
 
-    <!-- 场地边界与静态墙体（契约 §6 由本包参数负责；默认值见 README 推导） -->
-    <arg name="walls" default="0.5,6.5,-2.1,-1.9,0,2;7.5,11.5,-2.1,-1.9,0,2;7.5,11.5,0.9,1.1,0,2"/>
+    <!-- 场地边界与静态墙体（契约 §6 由本包参数负责；y 范围按上游 SDF 墙中心换算，见 README） -->
+    <arg name="walls" default="0.5,6.5,-2.2,-2.0,0,2;7.5,11.5,-2.2,-2.0,0,2;7.5,11.5,0.9,1.1,0,2"/>
     <arg name="bounds" default="-0.5,16.5,-4.0,4.0"/>
     <arg name="bounds_margin" default="0.3"/>
     <arg name="bounds_hard_margin" default="0.05"/>
@@ -61,7 +60,6 @@
         <param name="pose_timeout" value="$(arg pose_timeout)"/>
         <param name="obstacle_timeout" value="$(arg obstacle_timeout)"/>
         <param name="state_timeout" value="$(arg state_timeout)"/>
-        <param name="output_frame" value="$(arg output_frame)"/>
 
         <param name="v_max" value="$(arg v_max)"/>
         <param name="low_v_max" value="$(arg low_v_max)"/>
