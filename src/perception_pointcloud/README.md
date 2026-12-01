@@ -39,24 +39,73 @@ rostopic echo /pointcloud/obstacles
 
 ```bash
 catkin_make run_tests_perception_pointcloud
-catkin_test_results
+catkin_test_results build/test_results/perception_pointcloud
 ```
 
-- `obstacle_extractor_test`：圆柱参数、单侧圆弧、完整刚体变换、地面/墙体排除、空帧、无效帧和参数校验。
+- `obstacle_extractor_test`：圆柱参数、单侧圆弧、完整刚体变换、纵向分片合并、相邻柱保留、去噪开关、地面/墙体排除、空帧、无效帧和参数校验。
 - `pointcloud_node_test`：启动无数据、正常帧、空帧、全无效帧、断流和恢复，检查 frame、stamp、数组内容和有效标志。
 
-仓库没有公共 rosbag，mock 结果不能替代真实传感器验收。拿到 rosbag 后应在仓库外回放，统计 8 根柱子的召回数量、中心误差和输出频率，再据实调整参数。
+### 2026-12-01 虚拟机验收
 
-### 2026-11-30 虚拟机验证
+验收代码为 `df5d28a`，工作区为 VM 的 `~/airhust-task5-validation`。日志与统计数据均在仓库外的 `~/airhust_data/pointcloud/validation_df5d28a/`，未提交 bag 或构建产物。
 
-在 Ubuntu 20.04 + ROS Noetic 虚拟机新建独立 `~/airhust-task5` 工作区，完成以下验证：
+- 完整 `catkin_make` 通过；点云测试为 `21 tests, 0 errors, 0 failures, 0 skipped`。
+- mock 实启动检出 `(2,0,0)`、`(4,1,0)` 两根柱，半径约 `0.100 m`、高度 `1.5 m`，输出为 map 系，实测 `9.999 Hz`；seed 不适用，输入类型为 mock。
+- 全工作区 `run_tests` 为 `119 tests, 0 errors, 2 failures`，两项均来自未改动的 `perception_vision` QR 等待超时。日志为 `all_rostest.log`、`all_test_results.log` 和 `/home/airhust/.ros/log/rostest-airhust-35858.log`。
 
-- 完整 `catkin_make` 通过。
-- `catkin_make run_tests_perception_pointcloud` 通过；`catkin_test_results` 汇总为 `15 tests, 0 errors, 0 failures, 0 skipped`。
-- 正常 mock 通过实际 launch 启动，检测到 `(2,0,0)`、`(4,1,0)` 两根柱子，半径约 `0.100 m`、高度 `1.5 m`。
-- `rostopic hz /pointcloud/obstacles` 实测平均 `10.000 Hz`，56 帧窗口的最小/最大周期为 `0.099/0.101 s`。
+### 公共 seed 42 bag
 
-本次未启动 Gazebo，也未进行真实 Livox rosbag 的 8 柱召回率和中心误差验收。
+使用 Release `m2-sim-data-v1` 的 `seed42-livox.bag`，SHA-256 为 `abd420617e4abf94b9cdbf1700eab387aee3b39226c955a63f590ad05aafa99e`。该 bag 是出生点静态样本，含 151 帧 Livox、MAVROS 位姿和 TF，仿真时长 15 秒。以下命令的每个终端都需先加载 ROS 和工作区环境：
+
+```bash
+# 终端 1
+roscore
+# 终端 2：先设置仿真时钟，再启动节点
+rosparam set use_sim_time true
+roslaunch perception_pointcloud pointcloud.launch
+# 终端 3：可选，保存输出供离线统计
+rosbag record -O ~/airhust_data/pointcloud/pointcloud-output.bag /pointcloud/obstacles
+# 终端 4：从 #9 的 Release 下载并校验后回放
+rosbag play --clock ~/airhust_data/pointcloud/seed42-livox.bag < /dev/null
+```
+
+提交 `df5d28a`、seed `42`、输入类型 `bag` 的本轮回放结果：
+
+| 指标 | 结果 |
+| --- | ---: |
+| 输出消息 / 实际发布频率 | 151 条 / `10.066 Hz` |
+| 有对应新输出的 Livox 时间戳 | `139/151`，其中 138 个有效 |
+| 全部输出的有效 / 失效消息 | `148/3`，失效数组均为空，frame 均为 map |
+| 可见柱实例召回 | `82.6%`（441/534） |
+| 样本中可见柱的唯一检出 | `5/6` |
+| 同柱重复实例 / 近距重复对 | `0/0` |
+| 中心误差均值 / P95 | `0.1430 m / 0.1913 m` |
+| 半径误差均值 | `-0.0187 m` |
+| 高度误差均值 | `-0.3564 m` |
+
+“可见”指该帧某柱在水平 0.20 m、高度 0.05–1.65 m 范围内至少有 8 个原始回波。布局真值来自 #9 的 seed 42 world 坐标，再按接口文档的名义 map 偏移换算，因此误差包含 map 标定误差；不能据此宣称 8/8 召回或飞行验收通过。回放调度会改变处理覆盖，前序同算法重复实验出现过 124–139 个匹配时间戳。
+
+原提交 `957ffe5` 在同一 bag 上有 6 个同柱重复实例，最小重复中心距离约 `0.0162 m`。关闭统计去噪或仅增大聚类距离均降低整体召回，未采用；当前默认保留统计去噪并合并近中心分片。
+
+### 实时 Gazebo 静态验收
+
+在 VM 中使用 `~/airhust-task5` 启动上游地图，使用 `~/airhust-task5-validation` 运行本包节点。为解决 headless 模式下 Livox 插件不发布的问题，本轮通过仓库外目录 `~/livox_debug_models/livox_mid360` 覆盖模型，仅增加 `<always_on>true</always_on>`，未修改共享地图包。
+
+提交 `df5d28a`、seed `42`、输入类型 `live_gazebo` 的结果：
+
+| 指标 | 结果 |
+| --- | ---: |
+| Livox 输入 / 实际输入频率 | 119 帧 / `9.997 Hz` |
+| 障碍输出 / 实际发布频率 | 118 条 / `9.999 Hz` |
+| 有对应新输出的 Livox 时间戳 | `89/119`，均有效 |
+| 可见柱实例召回 | `60.5%`（366/605） |
+| 样本中可见柱的唯一检出 | `6/7` |
+| 同柱重复实例 / 近距重复对 | `0/0` |
+| 中心误差均值 / P95 | `0.1299 m / 0.1704 m` |
+| 半径误差均值 | `-0.0161 m` |
+| 高度误差均值 | `-0.2796 m` |
+
+本轮真值仅用于仓库外离线评估，来自 `/gazebo/model_states`；节点本身只使用 Livox 和 MAVROS 位姿。实时验收只覆盖出生点静态场景，不是飞行闭环或完整任务通过。日志、输出 bag 和统计位于 `~/airhust_data/pointcloud/validation_df5d28a/live_gazebo_final/`。此前启动失败及 `rosrun` 查找失败的日志保留在同级的 `live_gazebo*` 目录，不计为算法失败。
 
 ## 参数
 
@@ -70,5 +119,3 @@ catkin_test_results
 - `denoise_enabled=true`：默认启用统计去噪；仅用于对照实验时可关闭。
 - `cluster_tolerance`、`min_cluster_points`、`min/max_radius`、`min/max_height`：聚类与圆柱筛选阈值。
 - `duplicate_center_distance=0.30`：合并中心距离不超过该值的圆柱分片，高度取较大值，其余参数按点数加权；设为 0 可关闭合并。
-
-实际 Livox 在接口采样时只有 publisher、没有收到消息，因此真实 frame、外参和检测参数仍需用 rosbag/仿真复核。
