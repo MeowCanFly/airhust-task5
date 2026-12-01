@@ -5,9 +5,9 @@
 > 供点云 / 视觉 / 避障三个方向做离线开发与回归。
 > 本文是集成方向维护的基线文档，不是接口契约；接口定义以 `docs/interfaces.md` 为准。
 
-> **状态：草案，M2 尚未完成。** seed42.bag 未录到 Livox 点云，其余 bag 的点云与完整元数据待核对；
-> 传感器实测频率已补齐（2026-12-01，seed=42）。本文暂不作为 #9 完成依据，
-> 收口前仍需补齐点云 bag、其余 bag 元数据与门环闭环观测验证。
+> **状态：草案，M2 尚未完成。** 三个 bag 均未录到 Livox 点云；传感器实测频率、bag 元数据与 SHA-256 已补齐
+> （2026-12-01，seed=42）。本文暂不作为 #9 完成依据，
+> 收口前仍需补齐有效点云 bag、版本信息、`/tf_static` 内容与门环闭环观测验证。
 
 ## 1. 仿真环境
 
@@ -79,9 +79,9 @@ rostopic echo -n1 /livox/imu | grep frame_id
 
 | 文件 | 大小 | 时长 | seed | 二维码真值 | SHA-256 |
 | --- | --- | --- | --- | --- | --- |
-| seed42.bag | 860 MB | 32.2 s | 42 | doubao | 待填 |
-| seed7.bag | 1.1 GB | 待填 | 7 | qianwen | 待填 |
-| seed2026.bag | 1.3 GB | 待填 | 2026 | 待填 | 待填 |
+| seed42.bag | 860 MB | 32.2 s | 42 | doubao | `75601e05ae3b6598416e4b8ca4a818e99381affb280897556725be8587fe9868` |
+| seed7.bag | 1.0 GB | 38.7 s | 7 | qianwen | `5e506917593a3fd46e990891e3f22b825b3f2cc8684d22df824071ee3d92e26b` |
+| seed2026.bag | 1.3 GB | 48.5 s | 2026 | 见 layout_truth.txt | `6de446b458725f12697d98efb33f0b3502ab9643724abb0786f522eedab7f9a8` |
 
 录制 topic：
 
@@ -104,7 +104,16 @@ seed42.bag 实测消息数（9387 条）：
 | /mission/qr_text | 0（见第 5 节） |
 | /tf | 0（原因待排查） |
 
-seed7 / seed2026 的完整 topic 计数待填（执行 `rosbag info` 后补）。
+seed7.bag 实测消息数（11310 条）：`/livox/imu` 7737、`/usb_cam/image_raw` 1185、
+`/usb_cam/camera_info` 1185、`/mavros/local_position/pose` 1162、`/mavros/state` 40、
+`/tf_static` 1；`/livox/lidar`、`/mission/qr_text`、`/tf` 均 0。
+
+seed2026.bag 实测消息数（14136 条）：`/livox/imu` 9679、`/usb_cam/image_raw` 1476、
+`/usb_cam/camera_info` 1476、`/mavros/local_position/pose` 1454、`/mavros/state` 50、
+`/tf_static` 1；`/livox/lidar`、`/mission/qr_text`、`/tf` 均 0。
+
+三个 bag 的消息类型集合一致：`geometry_msgs/PoseStamped`、`mavros_msgs/State`、
+`sensor_msgs/CameraInfo`、`sensor_msgs/Image`、`sensor_msgs/Imu`、`tf2_msgs/TFMessage`。
 
 **场景覆盖限制**：三个 bag 均在默认出生点 `(-9.5, -4, 0.1)` 静止录制，
 无人机未起飞、未移动，**不包含穿越门 / 环、二维码与图片识别的飞行轨迹**。
