@@ -5,9 +5,8 @@
 > 供点云 / 视觉 / 避障三个方向做离线开发与回归。
 > 本文是集成方向维护的基线文档，不是接口契约；接口定义以 `docs/interfaces.md` 为准。
 
-> **状态：草案，M2 尚未完成。** 三个 bag 均未录到 Livox 点云；传感器实测频率、bag 元数据与 SHA-256 已补齐
-> （2026-12-01，seed=42）。本文暂不作为 #9 完成依据，
-> 收口前仍需补齐有效点云 bag 与门环闭环观测验证。
+> **状态：草案，M2 尚未完成。** 原有三个静态 bag 均未录到 Livox 点云。已补录并核对 seed 42 的独立点云样本，详见第 3 节。
+> 门环闭环观测与数据共享仍待确认。
 
 ## 1. 仿真环境
 
@@ -16,10 +15,11 @@
 - 启动命令：
 
 ```bash
-roslaunch airhust_complete_mission mission.launch gui:=false interactive:=false seed:=<N>
+roslaunch airhust_complete_mission mission.launch gui:=false interactive:=false seed:=42
 ```
 
 - `gui:=false` 走 headless，只启 `gzserver`，避免 `gzclient` 在 VM 里崩溃。
+- SSH 中若相机话题缺失，在标准 VM 可指定可用的 X11 显示，例如在启动 Gazebo 前执行 `export DISPLAY=:0`。
 - 每次新开终端须重新 source ROS 并导出 `AIRHUST_PX4_DIR` / `ROS_PACKAGE_PATH` /
   `GAZEBO_*_PATH` / `LD_LIBRARY_PATH`（见根 `AGENTS.md`）。
 - `/mission/qr_text` 是随机生成节点发布的二维码真值，**只作测试断言参照**，
@@ -31,7 +31,7 @@ roslaunch airhust_complete_mission mission.launch gui:=false interactive:=false 
 | --- | --- | --- | --- | --- | --- |
 | /usb_cam/image_raw | sensor_msgs/Image | down::camera_link | 30 Hz | ≈30 Hz（末值 32.8，窗口 30–33.9） | 640×480，正常 |
 | /usb_cam/camera_info | sensor_msgs/CameraInfo | down::camera_link | 30 Hz | ≈30 Hz（末值 29.99） | 与图像配套 |
-| /livox/lidar | livox_ros_driver2/CustomMsg | 待核实（预期 laser_livox） | 10 Hz | 0 Hz | topic 已注册（Publisher=/gazebo）但无数据，见第 5 节 |
+| /livox/lidar | livox_ros_driver2/CustomMsg | laser_livox | 10 Hz | 默认无帧，临时启动原生订阅后约 4.3 Hz（墙钟） | 见第 5 节 |
 | /livox/imu | sensor_msgs/Imu | imu_base_link | 200 Hz | ≈200 Hz（末值 199.98） | 正常 |
 | /mavros/local_position/pose | geometry_msgs/PoseStamped | map | MAVROS 默认 | ≈30 Hz（末值 29.99） | 正常 |
 | /mavros/state | mavros_msgs/State | — | MAVROS 默认 | ≈1 Hz（末值 1.12） | 正常 |
@@ -148,6 +148,20 @@ rosbag play --clock ~/datasets/airhust_task5/seed42.bag
 | PX4 | `v1.13.0-beta1-1259-g79c55614d8`（commit `79c55614d8`） |
 | Gazebo | `11.15.1`（Gazebo Classic） |
 
+### seed 42 独立点云补录
+
+2026-12-01 在当前联调 VM 用 Gazebo 原生扫描订阅唤起 Livox 出帧。录制时无人机停在默认出生点。
+运行代码为 149313e，仿真包与 main 的 c9fdd74 相同。
+
+| 文件（联调 VM） | 时长 | 大小 | SHA-256 |
+| --- | --- | --- | --- |
+| /home/airhust/datasets/airhust_task5/seed42-livox.bag | 15.0 s（仿真时间） | 51.0 MB（LZ4） | abd420617e4abf94b9cdbf1700eab387aee3b39226c955a63f590ad05aafa99e |
+
+共 151 帧 /livox/lidar，均为 laser_livox，每帧 24,000 个点，其中非零坐标的回波为 17,165–19,259 个。
+同时录到 /livox/imu 2,999 条、/mavros/local_position/pose 450 条、/tf 151 条和 /tf_static 1 条。
+该样本适用于点云消息回放和坐标系核对。障碍区覆盖、多 seed 点云与飞行中的检测表现仍待验证。
+原有三个静态 bag 由集成负责人保管，本次联调 VM 的该目录起初不存在。
+
 ## 4. 布局真值
 
 文件：`~/datasets/airhust_task5/layout_truth.txt`，4 行：
@@ -180,18 +194,20 @@ echo 'same-seed OK; diff-seed OK'
 
 ## 5. 已知问题
 
-- **`/livox/lidar` 0 条（已排查，点云链路不可用）**：
-  - `rostopic info /livox/lidar` 显示类型 `livox_ros_driver2/CustomMsg`、Publisher 为 `/gazebo`，
-    所以插件**已注册 topic**（"插件未启动"的早期猜测不成立）。
-  - VM 新终端若只 `source /opt/ros/noetic/setup.zsh` 而未 source `~/airhust_ws/devel/setup.zsh`，
-    `rostopic hz/echo` 会报 `Cannot load message class for [livox_ros_driver2/CustomMsg]`；
-    补齐 source 后该错误消失。录制 bag 时未加载消息类是 0 条的**一个可能原因**。
-  - 但补齐 source 后 `rostopic hz /livox/lidar` 仍持续 `no new messages`，
-    说明 publisher 注册后**并未实际发布数据**。启动日志曾出现
-    `load csv file name:.../livox_mid360/mid360.csv` 与 `cannot convert str: data size:800000`，
-    怀疑点云数据文件解析失败；具体原因未在本次排查中定位（属 VM/PX4 侧上游问题）。
-  - 结论：当前 VM 无法产出有效公共点云 bag，点云方向使用 mock 数据或自备 bag，
-    **M2 点云录制项未完成**。历史排查记录见 #9 issue。
+- **原有三个 bag 的 `/livox/lidar` 均为 0 条**。标准 VM 上加载 `~/airhust_ws/devel/setup.bash` 后，
+  ROS 可以解析 `livox_ros_driver2/CustomMsg`，且确认 `/gazebo` 已注册发布者。单独订阅 ROS 话题时，
+  60 秒内无帧。启动 Gazebo 原生扫描订阅后，ROS 端恢复出帧，原生订阅退出后再次断流。
+  复测收到的帧为 `laser_livox`，每帧 24,000 点，约 4.3 Hz（墙钟）。插件的长期修复仍待排查。
+
+  临时联调或补录时，在 Gazebo 启动后查找并持续订阅原生扫描话题（另开终端验证 ROS 出帧）：
+
+  ```bash
+  scan_topic=$(gz topic -l | grep -m1 '/laser_livox/scan$')
+  if [ -n "$scan_topic" ]; then gz topic -z "$scan_topic"; fi
+  ```
+
+  保持此进程运行，确认 `rostopic hz --wall-time /livox/lidar` 已收到消息，再启动 rosbag 录制。
+  已核对 seed 42 的独立点云补录，见第 3 节。 [复测记录](https://github.com/MeowCanFly/airhust-task5/issues/33#issuecomment-7297515287)
 - **`/mission/qr_text` 0 条**：`spawner` 以 `latch=true` 发布一次后退出。
   ROS1 latch 由发布端保存，发布端退出后，后启动的 record 无法取得该消息；
   若 record 在发布前已订阅则可以录到。真值以对应 seed 的 `layout_truth.txt` 为准。
@@ -212,6 +228,10 @@ echo 'same-seed OK; diff-seed OK'
 - 环：机体高度 2.0–2.7 m、环前 0.6–0.9 m 可定位；接近环心高度时经常失锁。
 - **主线选择：优先穿门，方环保留为备选。** 整段闭环穿越的持续可见性仍待验证，
   且 `visible=false` 即暂停的接口需在穿门闭环中解决贴近门平面失锁问题。
+
+补充静态采样覆盖 seed 42、3、6。使用 Gazebo 下视图像和固定测试位姿，机体高度 2.4 m。
+两道门可见 154/154 次，有效水平误差最大 2.9 cm；方环可见 60/65 次，有效水平误差最大 3.8 cm。
+移出测试目标视野后，可见 0/85 次。飞行高度下的实时 MAVROS 位姿和闭环穿越另行验收。
 
 seed42 门环真值（来自第 4 节）：
 
