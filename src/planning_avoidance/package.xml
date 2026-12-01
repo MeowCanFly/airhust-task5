@@ -8,7 +8,10 @@
 
   <buildtool_depend>catkin</buildtool_depend>
   <depend>rospy</depend>
+  <depend>std_msgs</depend>
   <depend>geometry_msgs</depend>
   <depend>mavros_msgs</depend>
   <depend>mission_msgs</depend>
+
+  <test_depend>python3-nose</test_depend>
 </package>
