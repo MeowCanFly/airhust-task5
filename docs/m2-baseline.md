@@ -31,7 +31,7 @@ roslaunch airhust_complete_mission mission.launch gui:=false interactive:=false 
 | --- | --- | --- | --- | --- | --- |
 | /usb_cam/image_raw | sensor_msgs/Image | down::camera_link | 30 Hz | ≈30 Hz（末值 32.8，窗口 30–33.9） | 640×480，正常 |
 | /usb_cam/camera_info | sensor_msgs/CameraInfo | down::camera_link | 30 Hz | ≈30 Hz（末值 29.99） | 与图像配套 |
-| /livox/lidar | livox_ros_driver2/CustomMsg | 待核实（预期 laser_livox） | 10 Hz | 0 Hz | seed42.bag 未录到，可用性待排查 |
+| /livox/lidar | livox_ros_driver2/CustomMsg | 待核实（预期 laser_livox） | 10 Hz | 0 Hz | topic 已注册（Publisher=/gazebo）但无数据，见第 5 节 |
 | /livox/imu | sensor_msgs/Imu | imu_base_link | 200 Hz | ≈200 Hz（末值 199.98） | 正常 |
 | /mavros/local_position/pose | geometry_msgs/PoseStamped | map | MAVROS 默认 | ≈30 Hz（末值 29.99） | 正常 |
 | /mavros/state | mavros_msgs/State | — | MAVROS 默认 | ≈1 Hz（末值 1.12） | 正常 |
@@ -180,11 +180,18 @@ echo 'same-seed OK; diff-seed OK'
 
 ## 5. 已知问题
 
-- **`/livox/lidar` 0 条**：目前仅确认 seed42.bag 未录到点云，**尚不能断定 lidar 插件未启动**。
-  接口契约记载该 topic 曾有 publisher。需结合启动日志、模型 SDF、`rostopic info`、
-  `rosnode info` 排查；消息类型不匹配不会导致 `rosbag record` 无法录制。
-  有效公共点云 bag 补齐前，点云方向使用 mock 数据，**M2 点云录制项尚未完成**。
-  历史排查记录见 #9 issue。
+- **`/livox/lidar` 0 条（已排查，点云链路不可用）**：
+  - `rostopic info /livox/lidar` 显示类型 `livox_ros_driver2/CustomMsg`、Publisher 为 `/gazebo`，
+    所以插件**已注册 topic**（"插件未启动"的早期猜测不成立）。
+  - VM 新终端若只 `source /opt/ros/noetic/setup.zsh` 而未 source `~/airhust_ws/devel/setup.zsh`，
+    `rostopic hz/echo` 会报 `Cannot load message class for [livox_ros_driver2/CustomMsg]`；
+    补齐 source 后该错误消失。录制 bag 时未加载消息类是 0 条的**一个可能原因**。
+  - 但补齐 source 后 `rostopic hz /livox/lidar` 仍持续 `no new messages`，
+    说明 publisher 注册后**并未实际发布数据**。启动日志曾出现
+    `load csv file name:.../livox_mid360/mid360.csv` 与 `cannot convert str: data size:800000`，
+    怀疑点云数据文件解析失败；具体原因未在本次排查中定位（属 VM/PX4 侧上游问题）。
+  - 结论：当前 VM 无法产出有效公共点云 bag，点云方向使用 mock 数据或自备 bag，
+    **M2 点云录制项未完成**。历史排查记录见 #9 issue。
 - **`/mission/qr_text` 0 条**：`spawner` 以 `latch=true` 发布一次后退出。
   ROS1 latch 由发布端保存，发布端退出后，后启动的 record 无法取得该消息；
   若 record 在发布前已订阅则可以录到。真值以对应 seed 的 `layout_truth.txt` 为准。
