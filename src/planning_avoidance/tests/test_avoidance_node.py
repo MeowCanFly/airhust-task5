@@ -1,0 +1,418 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""avoidance_node 契约行为单测（ROS 桩，不需要 roscore）。
+
+覆盖 docs/interfaces.md v1 的关键条款：
+  §2 唯一 setpoint 流、≥20 Hz      §3.1 valid 语义
+  §4 状态名与保持行为              §5 超时阈值与锁存目标
+  §6 墙体/边界由本包参数负责       §7 本包不得调用 mavros 服务
+  §9 正常/空/无效/停止四类输入
+
+运行：python3 tests/test_avoidance_node.py
+"""
+
+import math
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
+
+import ros_stubs  # noqa: E402
+
+ros_stubs.install()
+import avoidance_node as an  # noqa: E402
+from geometry_msgs.msg import PoseStamped  # noqa: E402
+from mavros_msgs.msg import PositionTarget, State  # noqa: E402
+from mission_msgs.msg import Obstacle, ObstacleArray  # noqa: E402
+from std_msgs.msg import String  # noqa: E402
+
+SP_TOPIC = "/mavros/setpoint_raw/local"
+
+
+def make_node(params=None):
+    ros_stubs.reset(params)
+    return an.AvoidanceNode()
+
+
+def feed_pose(x=0.0, y=0.0, z=1.2, yaw=0.0):
+    msg = PoseStamped()
+    msg.header.stamp = _now()
+    msg.header.frame_id = "map"
+    msg.pose.position.x = x
+    msg.pose.position.y = y
+    msg.pose.position.z = z
+    msg.pose.orientation.z = math.sin(yaw / 2.0)
+    msg.pose.orientation.w = math.cos(yaw / 2.0)
+    ros_stubs.fire("/mavros/local_position/pose", msg)
+
+
+def _now():
+    import rospy
+    return rospy.Time.now()
+
+
+def feed_state(state="CROSS_OBSTACLES"):
+    ros_stubs.fire("/mission/state", String(data=state))
+
+
+def feed_goal(x=7.0, y=0.0, z=1.2):
+    msg = PoseStamped()
+    msg.header.stamp = _now()
+    msg.header.frame_id = "map"
+    msg.pose.position.x = x
+    msg.pose.position.y = y
+    msg.pose.position.z = z
+    ros_stubs.fire("/mission/goal", msg)
+
+
+def feed_obstacles(pillars=(), valid=True):
+    arr = ObstacleArray()
+    arr.header.stamp = _now()
+    arr.header.frame_id = "map"
+    arr.valid = valid
+    for (x, y) in pillars:
+        ob = Obstacle()
+        ob.center.x = x
+        ob.center.y = y
+        ob.center.z = 0.0
+        ob.radius = 0.1
+        ob.height = 1.5
+        arr.obstacles.append(ob)
+    ros_stubs.fire("/pointcloud/obstacles", arr)
+
+
+def feed_fcu(connected=True):
+    msg = State()
+    msg.connected = connected
+    ros_stubs.fire("/mavros/state", msg)
+
+
+def tick(dt=0.05):
+    ros_stubs.advance(dt)
+    ros_stubs.tick_timers()
+
+
+def last_sp():
+    msgs = ros_stubs.published(SP_TOPIC)
+    return msgs[-1] if msgs else None
+
+
+def prime(node, state="CROSS_OBSTACLES", pillars=(), valid=True):
+    """标准可用输入：位姿 + 状态 + 目标 + 障碍。"""
+    feed_pose()
+    feed_state(state)
+    feed_goal()
+    feed_obstacles(pillars, valid)
+    feed_fcu(True)
+
+
+class TestStreamAndSafety(unittest.TestCase):
+
+    def test_no_pose_no_output(self):
+        make_node()
+        tick()
+        self.assertEqual(ros_stubs.published(SP_TOPIC), [])
+
+    def test_hover_without_state_still_streams(self):
+        # INIT 前状态机还没发消息：setpoint 流必须先建立（供 OFFBOARD 预检）
+        make_node()
+        feed_pose()
+        tick()
+        sp = last_sp()
+        self.assertIsNotNone(sp)
+        self.assertEqual((sp.velocity.x, sp.velocity.y, sp.velocity.z),
+                         (0.0, 0.0, 0.0))
+
+    def test_hover_without_goal(self):
+        make_node()
+        feed_pose()
+        feed_state()
+        feed_obstacles()
+        tick()
+        sp = last_sp()
+        self.assertEqual(sp.velocity.x, 0.0)
+
+    def test_state_timeout_holds(self):
+        node = make_node()
+        prime(node)
+        tick()
+        ros_stubs.advance(2.5)     # 状态超时 2.0 s
+        feed_pose()                # 位姿保持新鲜
+        tick()
+        sp = last_sp()
+        self.assertEqual((sp.velocity.x, sp.velocity.y), (0.0, 0.0))
+
+    def test_unknown_state_holds(self):
+        node = make_node()
+        prime(node, state="FLY_SIDEWAYS")
+        tick()
+        self.assertEqual(last_sp().velocity.x, 0.0)
+
+    def test_hold_states(self):
+        for state in ("SAFE_HOLD", "ABORT", "DONE", "LAND"):
+            node = make_node()
+            prime(node, state=state)
+            tick()
+            sp = last_sp()
+            self.assertEqual((sp.velocity.x, sp.velocity.y), (0.0, 0.0),
+                             "%s 应保持位置" % state)
+
+    def test_pose_timeout_holds_last_position(self):
+        node = make_node()
+        prime(node)
+        tick()
+        ros_stubs.advance(0.8)     # 位姿超时 0.5 s
+        tick()
+        sp = last_sp()
+        self.assertIsNotNone(sp)   # 流不断
+        self.assertEqual((sp.velocity.x, sp.velocity.y), (0.0, 0.0))
+        self.assertAlmostEqual(sp.position.x, 0.0, places=6)
+
+    def test_fcu_disconnect_holds(self):
+        node = make_node()
+        prime(node)
+        feed_fcu(False)
+        tick()
+        self.assertEqual(last_sp().velocity.x, 0.0)
+
+    def test_no_services_ever(self):
+        # 契约 §7：set_mode / arming / land 归 mission_control
+        node = make_node()
+        prime(node)
+        for _ in range(5):
+            tick()
+        self.assertEqual(ros_stubs.SERVICES, [])
+
+    def test_rate_floor_20hz(self):
+        node = make_node({"~setpoint_rate": 5.0})
+        self.assertEqual(node._rate, 20.0)
+        period, _cb = ros_stubs.TIMERS[0]
+        self.assertAlmostEqual(period, 0.05, places=6)
+
+
+class TestObstacleSemantics(unittest.TestCase):
+
+    def test_cross_requires_obstacle_data(self):
+        node = make_node()
+        feed_pose()
+        feed_state("CROSS_OBSTACLES")
+        feed_goal()
+        tick()                      # 从未收到障碍数据
+        self.assertEqual(last_sp().velocity.x, 0.0)
+
+    def test_cross_stale_obstacles_hover(self):
+        node = make_node()
+        prime(node)
+        tick()
+        ros_stubs.advance(0.8)      # 障碍超时 0.5 s
+        feed_pose()
+        feed_state()
+        tick()
+        self.assertEqual(last_sp().velocity.x, 0.0)
+
+    def test_cross_invalid_immediate_hover(self):
+        node = make_node()
+        prime(node, pillars=[(2.0, 0.0)], valid=False)
+        tick()
+        self.assertEqual(last_sp().velocity.x, 0.0)
+
+    def test_valid_empty_flies(self):
+        node = make_node()
+        prime(node, pillars=(), valid=True)
+        tick()
+        self.assertGreater(last_sp().velocity.x, 0.0)
+
+    def test_invalid_content_ignored_other_states(self):
+        # GATE_ALIGN 不强制障碍数据；valid=false 的内容必须被忽略
+        node = make_node()
+        prime(node, state="GATE_ALIGN", pillars=[(2.0, 0.0)], valid=False)
+        tick()
+        blocked = last_sp().velocity.x
+        node2 = make_node()
+        prime(node2, state="GATE_ALIGN", pillars=(), valid=True)
+        tick()
+        free = last_sp().velocity.x
+        self.assertAlmostEqual(blocked, free, places=9)
+
+    def test_stale_obstacles_ignored_other_states(self):
+        node = make_node()
+        prime(node, state="GATE_ALIGN")
+        tick()
+        ros_stubs.advance(0.8)
+        feed_pose()
+        feed_state("GATE_ALIGN")
+        tick()
+        self.assertGreater(last_sp().velocity.x, 0.0)
+
+    def test_pillar_ahead_slows_or_deflects(self):
+        node = make_node()
+        prime(node, pillars=[(0.6, 0.0)])
+        tick()
+        sp = last_sp()
+        free_node = make_node()
+        prime(free_node)
+        tick()
+        free = last_sp()
+        self.assertLess(math.hypot(sp.velocity.x, sp.velocity.y),
+                        math.hypot(free.velocity.x, free.velocity.y) + 1e-9)
+
+
+class TestGoalSemantics(unittest.TestCase):
+
+    def test_latched_goal_never_expires(self):
+        node = make_node()
+        prime(node)                  # t=0 收到目标
+        for _ in range(60):          # 30 s，状态按契约 1 Hz 重复
+            ros_stubs.advance(0.5)
+            feed_pose()
+            feed_state()
+            feed_obstacles()
+            tick()
+        self.assertGreater(last_sp().velocity.x, 0.0)
+
+    def test_new_goal_replaces(self):
+        node = make_node()
+        prime(node)
+        tick()
+        feed_goal(-5.0, 0.0, 1.2)    # 反方向新目标（场地内 x>=-0.5 夹取另测）
+        tick()
+        self.assertLess(last_sp().velocity.x, 0.0)
+
+    def test_reached_hovers(self):
+        node = make_node()
+        feed_pose(6.9, 0.0, 1.2)
+        feed_state()
+        feed_goal(7.0, 0.0, 1.2)
+        feed_obstacles()
+        tick()
+        self.assertEqual(last_sp().velocity.x, 0.0)
+
+
+class TestSpeedAndLimits(unittest.TestCase):
+
+    def test_low_speed_states(self):
+        node = make_node()
+        prime(node, state="GATE_CROSS")
+        tick()
+        sp = last_sp()
+        self.assertLessEqual(math.hypot(sp.velocity.x, sp.velocity.y),
+                             0.3 + 1e-9)
+
+    def test_normal_speed_cap(self):
+        node = make_node()
+        prime(node)
+        tick()
+        sp = last_sp()
+        self.assertLessEqual(math.hypot(sp.velocity.x, sp.velocity.y),
+                             0.8 + 1e-9)
+
+    def test_navigation_z_clamped(self):
+        node = make_node()
+        prime(node)
+        feed_pose(0.0, 0.0, 1.75)   # 已接近 max_z
+        feed_goal(7.0, 0.0, 5.0)
+        for _ in range(10):
+            tick()
+        self.assertLessEqual(last_sp().position.z, 1.8 + 1e-9)
+
+    def test_hover_does_not_force_takeoff(self):
+        node = make_node()
+        feed_pose(0.0, 0.0, 0.0)    # 贴地
+        feed_state("INIT")
+        tick()                       # 无目标 → 悬停
+        self.assertAlmostEqual(last_sp().position.z, 0.0, places=6)
+
+    def test_bounds_hard_clamp(self):
+        node = make_node()
+        prime(node)
+        feed_pose(16.4, 0.0, 1.2)   # 已贴近右边界
+        feed_goal(30.0, 0.0, 1.2)   # 场地外目标
+        for _ in range(20):
+            tick()
+        self.assertLessEqual(last_sp().position.x, 16.5 - 0.05 + 1e-9)
+
+    def test_wall_repulsion_active(self):
+        # 默认墙体：跳关通道隔墙 y[-2.2,-2.0]（上游 SDF 墙中心 world y=-6.1），
+        # 从上方朝墙飞应被顶住
+        node = make_node()
+        feed_pose(3.0, -1.5, 1.2)
+        feed_state("RETURN_CORRIDOR")
+        feed_goal(3.0, -3.5, 1.2)
+        feed_obstacles()
+        tick()
+        self.assertGreater(last_sp().velocity.y, 0.0)
+
+
+class TestOutputFormat(unittest.TestCase):
+
+    def test_type_mask_and_frame(self):
+        node = make_node()
+        prime(node)
+        tick()
+        sp = last_sp()
+        self.assertEqual(sp.coordinate_frame, PositionTarget.FRAME_LOCAL_NED)
+        self.assertEqual(sp.type_mask,
+                         PositionTarget.IGNORE_AFX | PositionTarget.IGNORE_AFY
+                         | PositionTarget.IGNORE_AFZ
+                         | PositionTarget.IGNORE_YAW_RATE)
+        self.assertNotEqual(sp.type_mask, 4095)  # 绝不发全忽略
+
+    def test_enu_passthrough(self):
+        node = make_node()
+        prime(node)
+        tick()
+        sp = last_sp()
+        self.assertGreater(sp.velocity.x, 0.0)   # 目标在 +x
+        self.assertAlmostEqual(sp.position.y, 0.0, places=6)
+        self.assertGreater(sp.position.z, 0.0)
+
+    def test_enu_y_axis_flight(self):
+        # 朝 +y(ENU) 飞：输出仍按 ENU 直发（ENU→NED 由 MAVROS 完成，
+        # PR #36 评审：节点不得预转换，否则 local_cb 双重转换）
+        node = make_node()
+        feed_pose(1.0, 2.0, 1.2)
+        feed_state()
+        feed_goal(1.0, 6.0, 1.2)
+        feed_obstacles()
+        tick()
+        sp = last_sp()
+        self.assertGreater(sp.velocity.y, 0.0)   # ENU +y 速度原样发出
+        self.assertAlmostEqual(sp.velocity.x, 0.0, places=6)
+        self.assertGreater(sp.position.z, 0.0)   # 高度不做取反
+        self.assertAlmostEqual(sp.position.y, 2.0 + sp.velocity.y * 0.35,
+                               places=6)
+
+
+class TestWallAndBoundsParams(unittest.TestCase):
+
+    def test_default_walls_parsed(self):
+        node = make_node()
+        self.assertEqual(len(node._walls), 3)
+        self.assertAlmostEqual(node._walls[0].xmin, 0.5)
+        # 底部两段隔墙 y 范围按上游 SDF 墙中心换算（PR #36 评审）
+        self.assertAlmostEqual(node._walls[0].ymin, -2.2)
+        self.assertAlmostEqual(node._walls[0].ymax, -2.0)
+        self.assertAlmostEqual(node._walls[1].ymin, -2.2)
+        self.assertAlmostEqual(node._walls[1].ymax, -2.0)
+        self.assertAlmostEqual(node._walls[2].ymin, 0.9)
+
+    def test_custom_walls(self):
+        node = make_node({"~walls": "1,2,3,4;5,6,7,8,0,3"})
+        self.assertEqual(len(node._walls), 2)
+        self.assertAlmostEqual(node._walls[1].zmax, 3.0)
+
+    def test_bad_wall_entries_skipped(self):
+        node = make_node({"~walls": "2,1,0,1;garbage;1,2,3,4"})
+        # "2,1,..." xmin>=xmax 非法；"garbage" 无法解析 → 只剩 1 段
+        self.assertEqual(len(node._walls), 1)
+
+    def test_bounds_disabled(self):
+        node = make_node({"~bounds": "0,0,0,0"})
+        self.assertIsNone(node._bounds)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

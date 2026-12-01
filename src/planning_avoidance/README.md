@@ -1,0 +1,172 @@
+# planning_avoidance — 人工势场避障（接口契约 v1）
+
+方向：避障。负责人 @March621。对应 `docs/task-breakdown.md` 任务 **A1**。
+本包是 `/mavros/setpoint_raw/local` 的**唯一发布者**（契约 §2）。
+
+## 责任边界（契约 §6 / §7）
+
+负责：APF、场地边界与静态墙体（本包参数）、速度限制、安全悬停、唯一 setpoint 流。
+不负责：修改感知目标、决定任务阶段、**调用任何 mavros 服务**——
+`set_mode` / `arming` / `land` 全部由 `mission_control` 调用。
+本节点只保证 OFFBOARD 请求前 setpoint 流已持续稳定（≥20 Hz，默认 30 Hz），
+`mission_control` 通过 `/mavros/setpoint_raw/target_local` 确认后才会请求 OFFBOARD。
+
+## 接口（全部来自 docs/interfaces.md，topic 一律私参可改）
+
+| 方向 | Topic | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 订阅 | /pointcloud/obstacles | mission_msgs/ObstacleArray | 10 Hz；`valid` 语义见下 |
+| 订阅 | /mission/goal | geometry_msgs/PoseStamped | latch；**不因时间旧而失效**，只有新目标替换 |
+| 订阅 | /mission/state | std_msgs/String | latch + 1 Hz；契约 §4 的 16 个状态 |
+| 订阅 | /mavros/local_position/pose | geometry_msgs/PoseStamped | map 系位姿 |
+| 订阅 | /mavros/state | mavros_msgs/State | FCU 连接状态 |
+| 发布 | /mavros/setpoint_raw/local | mavros_msgs/PositionTarget | ≥20 Hz 持续 |
+
+坐标一律 MAVROS `map`（ENU，原点起飞点 H，米/弧度/秒）。
+输出统一 ENU 直发，ENU→NED 由 MAVROS 完成（`local_cb` 对非 BODY 帧一律转换，
+mavros 1.20.1 setpoint_raw.cpp）；节点**不做预转换**，否则双重转换（PR #36 评审）。
+`type_mask` 只忽略加速度与 yaw_rate（`IGNORE_AFX|AFY|AFZ|YAW_RATE`），绝不发全忽略。
+
+## 安全行为（契约 §3.1 / §5）
+
+| 情况 | 行为 |
+| --- | --- |
+| 从未收到位姿 | 不发任何指令（禁止未初始化输出） |
+| 位姿超时 0.5 s | 保持最后位置，流不断 |
+| 任务状态缺失 / 超时 2.0 s | 保持当前位置（INIT 前也持续发流，供 OFFBOARD 预检） |
+| 未知状态名 | 保持位置并告警 |
+| SAFE_HOLD / ABORT / DONE / LAND | 原地保持（降落/终止由 mission_control 负责） |
+| FCU 断连 | 保持位置等待恢复 |
+| 无目标 | 安全悬停 |
+| CROSS_OBSTACLES 中障碍缺失 / 超时 0.5 s / `valid=false` | **立即**安全悬停 |
+| `valid=true` 且空列表 | 正常结果（没有柱子），照常飞 |
+| 其他阶段障碍失效 | 忽略柱子内容（墙体/边界仍生效），不悬停 |
+| GATE_CROSS / RING_CROSS（可配） | 低速 `~low_v_max`（默认 0.3 m/s） |
+| 到达目标（`~reach_tol`） | 悬停保持，等新目标 |
+
+悬停不做高度夹取（贴地等目标时不会被 `~min_z` 夹成"擅自起飞"）；
+导航 setpoint 高度夹在 `[~min_z, ~max_z]`，XY 硬夹在场地边界内。
+
+## 算法
+
+`scripts/apf_core.py`（纯数学，零 ROS/numpy 依赖）：
+
+1. **引力**：指向目标，局部线性、远处限幅（`att_max`）。
+2. **斥力**：柱子按到柱面距离、墙体按到盒面距离，经典 APF
+   `eta*(1/d - 1/rho0)/d²`，截断 `rep_max`；z 不重叠（柱顶/墙顶以上）不产生斥力。
+3. **场地边界**：距边界小于 `bounds_margin` 时向内线性回复力（限幅）。
+4. **柱子切向**：目标方向投影到垂直斥力轴，选更靠近目标的一侧绕行（破除共线死锁）；
+   只对前进方向上的柱子生效。
+5. **墙体绕行**：仅当"无人机→目标"直线段穿过墙盒（2D slab 判定）才施加
+   **恒定滑动力** `wall_slide_gain * att_max`（> att_max，保证滑到墙端而不是
+   停在伪平衡点）；方向取"目标所在侧 / 更近的墙端"，绕过后自动撤销。
+6. **卡死逃逸**：`stuck_time` 窗口内无实质前进且仍在障碍影响范围 → 翻转退化
+   切向方向、切向增益 ×`escape_gain`、斥力 ×`escape_rep_scale`，持续 `escape_time`。
+7. **速度**：水平合速度限幅 `v_max`（低速状态用 `speed_limit` 覆盖），z 单独限幅。
+
+## 静态墙体与场地边界默认值（契约 §6 由本包参数负责）
+
+x 范围与留口按 `docs/task-breakdown.md` §3.1 区域划分；y 范围按上游 SDF 实际
+墙中心换算（`y_map = y_world + 4`，墙厚 0.2 m、高 2 m；PR #36 评审同步）：
+
+| 墙 | map x | map y | 来源 |
+| --- | --- | --- | --- |
+| 避障区↔跳关通道 | 0.5 ~ 6.5 | -2.2 ~ -2.0 | SDF 墙中心 world y=-6.1，过渡区 x 6.5~7.5 留口 |
+| 穿环区↔跳关通道 | 7.5 ~ 11.5 | -2.2 ~ -2.0 | 同上，过渡区 x 11.5~12.5 留口 |
+| 穿门区↔穿环区 | 7.5 ~ 11.5 | 0.9 ~ 1.1 | SDF 墙中心 world y=-3 |
+
+场地边界：`x ∈ [-0.5, 16.5]`，`y ∈ [-4, 4]`。
+**上游地图若改动，这些参数必须同步**（走接口 issue，不跨包读源码常量）。
+门/环结构本身不建模：精确通过由 mission_control 给目标 + 低速状态完成。
+
+## 文件
+
+```
+scripts/apf_core.py        纯数学 APF（柱/墙/边界/切向/逃逸）
+scripts/avoidance_node.py  ROS 节点（状态感知、超时悬停、唯一 setpoint 流）
+scripts/mock_inputs.py     开发 mock（normal/empty/invalid/stop 四类语义）
+launch/avoidance.launch    单独启动，全部参数暴露为 arg
+tests/test_apf_core.py     30 项核心单测
+tests/test_avoidance_node.py  33 项节点契约单测（ROS 桩，无 roscore）
+tests/test_layout_regression.py  上游 100 布局 × 5 航线离线回归
+tests/ros_stubs.py         最小 ROS 桩
+```
+
+## 构建与运行（标准 VM，见根 AGENTS.md 环境节）
+
+```bash
+catkin_make && source devel/setup.bash --extend
+
+# 单独启动避障节点（联调时由 mission_control/bringup.launch 接入）
+roslaunch planning_avoidance avoidance.launch
+
+# 没有感知/状态机时用 mock 独立验证（真 mavros 在跑时 publish_pose 必须 false）
+rosrun planning_avoidance mock_inputs.py _mode:=normal _publish_pose:=true
+rosrun planning_avoidance mock_inputs.py _mode:=invalid   # 应立即悬停
+rosrun planning_avoidance mock_inputs.py _mode:=stop      # 5 s 后停发 → 超时悬停
+
+# 单测（不需要 roscore / gazebo）
+python3 src/planning_avoidance/tests/test_apf_core.py
+python3 src/planning_avoidance/tests/test_avoidance_node.py
+python3 src/planning_avoidance/tests/test_layout_regression.py
+```
+
+布局回归数据源是上游 `airhust_complete_mission/scripts/pillar_layouts.json`
+（**仅测试数据**，节点运行时不读其他包任何文件）；找不到自动跳过，
+可用环境变量 `AIRHUST_PILLAR_LAYOUTS` 指定路径。
+
+## 参数表（rospy 私参 / launch arg）
+
+| 参数 | 默认 | 说明 |
+| --- | --- | --- |
+| ~setpoint_rate | 30 | 输出频率，低于 20 自动抬到 20（契约） |
+| ~lead_time | 0.35 | 位置 setpoint = 当前位姿 + v×lead |
+| ~min_z / ~max_z | 0.3 / 1.8 | 导航高度夹取（悬停不夹） |
+| ~pose_timeout | 0.5 | 契约 §5 |
+| ~obstacle_timeout | 0.5 | 契约 §5 |
+| ~state_timeout | 2.0 | 契约 §5 |
+| ~v_max / ~vz_max | 0.8 / 0.4 | 水平 / 垂直速度上限 m/s |
+| ~low_v_max | 0.3 | 低速状态上限 |
+| ~low_speed_states | GATE_CROSS,RING_CROSS | 逗号分隔 |
+| ~walls | 见上表 | "xmin,xmax,ymin,ymax[,zmin,zmax];…" |
+| ~bounds | -0.5,16.5,-4,4 | 场地边界 |
+| ~bounds_margin | 0.3 | 边界回复力作用距离 |
+| ~bounds_hard_margin | 0.05 | setpoint 硬夹取余量 |
+| ~k_att / ~att_max | 1.0 / 1.0 | 引力增益 / 限幅 |
+| ~rho0 / ~eta / ~rep_max | 1.2 / 0.5 / 1.5 | 斥力影响半径 / 增益 / 限幅 |
+| ~k_tan / ~tan_band / ~tan_align | 0.6 / 1.0 / 0.15 | 柱子切向 |
+| ~wall_slide_gain | 1.2 | 墙体滑动力 = 该值 × att_max |
+| ~z_margin | 0.15 | z 重叠余量 |
+| ~reach_tol | 0.25 | 到点容差 |
+| ~stuck_time / ~stuck_eps | 3.0 / 0.15 | 卡死窗口 / 最小前进量 |
+| ~escape_time / ~escape_gain / ~escape_rep_scale | 1.5 / 2.5 / 0.5 | 逃逸 |
+| ~bounds_gain / ~bounds_max | 1.0 / 0.8 | 边界回复力 |
+| ~obstacles_topic 等 6 个 | 契约默认 | topic 重映射 |
+
+## 验证程度（如实，按根 AGENTS.md 要求）
+
+本机（Windows，无 ROS）已跑通：
+
+- `test_apf_core.py`：**30 项通过**（引力/斥力/限幅/z 判定/切向/逃逸/墙/边界/20 组随机柱列）。
+- `test_avoidance_node.py`：**33 项通过**（valid 语义、四类输入、超时、锁存目标、
+  低速、状态保持、type_mask、ENU 直发、边界夹取、**从不创建服务代理**）。
+- `test_layout_regression.py`：上游 **100 布局 × 5 航线 = 500/500 通过**，
+  柱面最小间距 **0.227 m**、墙面最小间距 **0.510 m**，平均用时 10.7 s。
+- 全部脚本 `ast.parse(feature_version=(3,8))` 通过；launch/package.xml XML 合法。
+- import 审计：仅 `mission_msgs`（接口消息），无跨包模块 import。
+- catkin devel 中继 import 机制已用真实 `script.py.in` 模板实测
+  （`apf_core.py` 因此用 `install(FILES)` 而非 PROGRAMS，见 CMakeLists 注释）。
+
+**构建验证**：`catkin_make` 与 `catkin_make run_tests` 已由 PR #36 的 CI 在
+Noetic 验证通过（本机无 ROS，未在本机执行）。
+**未执行**：`roslaunch`、真实飞行动力学、mavros ENU→NED 实际行为、
+PX4 OFFBOARD 时序——需在标准 VM 按上文命令复核。
+
+## 已知限制
+
+1. ENU→NED 统一由 MAVROS 完成；首次仿真需核对
+   `/mavros/setpoint_raw/target_local` 回显与指令一致。
+2. 墙体/边界是静态参数，上游地图改动需同步（接口 issue）。
+3. 门/环结构不建模，精确通过依赖 mission_control 的目标与低速状态。
+4. 只处理圆柱障碍（契约 §3.1），动态障碍不在 v1 范围。
+5. 平面运动假设：从位姿四元数直接取 yaw（RP 很小）；大姿态机动下需改用 tf。

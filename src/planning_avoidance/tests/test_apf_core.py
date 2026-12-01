@@ -1,0 +1,309 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""apf_core 纯数学单测：不需要 ROS。
+
+运行：python3 tests/test_apf_core.py  或  catkin_make run_tests
+"""
+
+import math
+import os
+import random
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "..", "scripts"))
+from apf_core import (ApfController, ApfParams, Bounds, Obstacle,  # noqa: E402
+                      Wall, _wall_distance)
+
+
+def simulate(ctrl, start, goal, obstacles, dt=0.1, max_time=60.0,
+             walls=(), bounds=None, speed_limit=None):
+    """简单积分闭环：返回 (是否到达, 用时, 最小柱面距离, 最小墙面距离)。"""
+    pos = list(start)
+    t = 0.0
+    min_pillar = float("inf")
+    min_wall = float("inf")
+    while t < max_time:
+        cmd = ctrl.step(tuple(pos), goal, obstacles, dt, walls=walls,
+                        bounds=bounds, speed_limit=speed_limit)
+        for ob in obstacles:
+            d = math.hypot(pos[0] - ob.x, pos[1] - ob.y) - ob.radius
+            if d < min_pillar:
+                min_pillar = d
+        for w in walls:
+            d, _ux, _uy = _wall_distance(pos[0], pos[1], w)
+            if d < min_wall:
+                min_wall = d
+        if cmd.reached:
+            return True, t, min_pillar, min_wall
+        pos[0] += cmd.vx * dt
+        pos[1] += cmd.vy * dt
+        pos[2] += cmd.vz * dt
+        t += dt
+    return False, t, min_pillar, min_wall
+
+
+def _stall(ctrl, steps, dist=2.0, nearest=0.3, dt=0.1):
+    """人为制造"在障碍影响范围内原地踏步"，驱动卡死窗口。"""
+    for _ in range(steps):
+        ctrl._update_escape(dist, nearest, dt)
+
+
+class TestAttractive(unittest.TestCase):
+
+    def test_toward_goal(self):
+        ctrl = ApfController()
+        cmd = ctrl.step((0, 0, 1.2), (5, 0, 1.2), [], 0.1)
+        self.assertGreater(cmd.vx, 0.0)
+        self.assertAlmostEqual(cmd.vy, 0.0, places=6)
+
+    def test_capped_far_goal(self):
+        p = ApfParams(att_max=1.0, v_max=10.0)
+        ctrl = ApfController(p)
+        cmd = ctrl.step((0, 0, 1.2), (100, 0, 1.2), [], 0.1)
+        self.assertLessEqual(math.hypot(cmd.vx, cmd.vy), 1.0 + 1e-9)
+
+    def test_reached_within_tol(self):
+        ctrl = ApfController(ApfParams(reach_tol=0.25))
+        cmd = ctrl.step((0, 0, 1.2), (0.2, 0.1, 1.2), [], 0.1)
+        self.assertTrue(cmd.reached)
+        self.assertEqual((cmd.vx, cmd.vy, cmd.vz), (0.0, 0.0, 0.0))
+
+    def test_empty_obstacles_straight(self):
+        ok, t, _mp, _mw = simulate(ApfController(), (0, 0, 1.2),
+                                   (5, 0, 1.2), [])
+        self.assertTrue(ok)
+        self.assertLess(t, 15.0)
+
+
+class TestRepulsive(unittest.TestCase):
+
+    def setUp(self):
+        self.ob = Obstacle(2.0, 0.0, 0.0, 0.1, 1.5)
+
+    def test_pushes_away(self):
+        ctrl = ApfController()
+        cmd = ctrl.step((1.5, 0.0, 1.2), (5, 0, 1.2), [self.ob], 0.1)
+        # 柱子在正前方：斥力向后，合力应明显小于无障碍情形
+        free = ApfController().step((1.5, 0.0, 1.2), (5, 0, 1.2), [], 0.1)
+        self.assertLess(cmd.vx, free.vx)
+
+    def test_zero_beyond_rho0(self):
+        ctrl = ApfController(ApfParams(rho0=1.2))
+        cmd = ctrl.step((0.0, 0.0, 1.2), (5, 0, 1.2), [self.ob], 0.1)
+        free = ApfController().step((0.0, 0.0, 1.2), (5, 0, 1.2), [], 0.1)
+        self.assertAlmostEqual(cmd.vx, free.vx, places=9)
+
+    def test_capped_near_surface(self):
+        p = ApfParams(rep_max=1.5)
+        ctrl = ApfController(p)
+        cmd = ctrl.step((2.11, 0.0, 1.2), (0, 0, 1.2), [self.ob], 0.1)
+        self.assertTrue(math.isfinite(cmd.vx))
+        self.assertLessEqual(abs(cmd.force_x), p.rep_max + p.att_max + 1e-6)
+
+    def test_no_repulsion_above_pillar(self):
+        ctrl = ApfController()
+        cmd = ctrl.step((2.0, 0.0, 2.0), (5, 0, 2.0), [self.ob], 0.1)
+        free = ApfController().step((2.0, 0.0, 2.0), (5, 0, 2.0), [], 0.1)
+        self.assertAlmostEqual(cmd.vx, free.vx, places=9)
+
+    def test_z_overlap_margin(self):
+        p = ApfParams(z_margin=0.15)
+        ctrl = ApfController(p)
+        # 柱顶 1.5 + 余量 0.15 = 1.65，z=1.6 仍算重叠
+        cmd = ctrl.step((1.5, 0.0, 1.6), (5, 0, 1.6), [self.ob], 0.1)
+        free = ApfController().step((1.5, 0.0, 1.6), (5, 0, 1.6), [], 0.1)
+        self.assertLess(cmd.vx, free.vx)
+
+
+class TestVelocity(unittest.TestCase):
+
+    def test_horizontal_limit(self):
+        p = ApfParams(v_max=0.8, att_max=100.0, k_att=100.0)
+        cmd = ApfController(p).step((0, 0, 1.2), (50, 0, 1.2), [], 0.1)
+        self.assertLessEqual(math.hypot(cmd.vx, cmd.vy), 0.8 + 1e-9)
+
+    def test_speed_limit_override(self):
+        p = ApfParams(v_max=0.8, att_max=100.0, k_att=100.0)
+        cmd = ApfController(p).step((0, 0, 1.2), (50, 0, 1.2), [], 0.1,
+                                    speed_limit=0.3)
+        self.assertLessEqual(math.hypot(cmd.vx, cmd.vy), 0.3 + 1e-9)
+
+    def test_vz_limit(self):
+        p = ApfParams(vz_max=0.4, k_pz=10.0)
+        cmd = ApfController(p).step((0, 0, 0.0), (0, 0, 5.0), [], 0.1)
+        self.assertLessEqual(abs(cmd.vz), 0.4 + 1e-9)
+
+    def test_dt_zero_guard(self):
+        cmd = ApfController().step((0, 0, 1.2), (5, 0, 1.2), [], 0.0)
+        self.assertTrue(math.isfinite(cmd.vx))
+
+
+class TestTangential(unittest.TestCase):
+
+    def test_side_pillar_not_deflected(self):
+        # 柱子在正侧方（不在前进方向上）：只有法向斥力，不应叠加切向力。
+        # 注意速度归一化会把 y 向斥力耦合进 vx，所以直接检查力的 x 分量。
+        ob = Obstacle(2.0, 0.55, 0.0, 0.1, 1.5)
+        ctrl = ApfController()
+        cmd = ctrl.step((2.0, 0.0, 1.2), (5, 0, 1.2), [ob], 0.1)
+        self.assertAlmostEqual(cmd.force_x, 1.0, places=9)  # 纯引力，无切向
+        self.assertLess(cmd.force_y, 0.0)  # 法向斥力推离柱子（-y）
+
+    def test_gap_between_two_pillars(self):
+        # 两根柱子夹一条缝，目标在缝后：必须穿缝而不是死锁
+        obs = [Obstacle(2.0, 0.55, 0.0, 0.1, 1.5),
+               Obstacle(2.0, -0.55, 0.0, 0.1, 1.5)]
+        ok, t, mp, _mw = simulate(ApfController(), (0, 0, 1.2),
+                                  (5, 0, 1.2), obs, max_time=40.0)
+        self.assertTrue(ok, "两柱夹缝应能穿过")
+        self.assertGreater(mp, 0.05)
+
+
+class TestEscape(unittest.TestCase):
+
+    def test_stall_triggers_escape(self):
+        ctrl = ApfController(ApfParams(stuck_time=1.0))
+        _stall(ctrl, 12, dist=2.0, nearest=0.3, dt=0.1)
+        self.assertGreater(ctrl._escape_left, 0.0)
+        self.assertEqual(ctrl.escape_count, 1)
+
+    def test_progress_no_escape(self):
+        ctrl = ApfController(ApfParams(stuck_time=1.0))
+        for i in range(20):
+            ctrl._update_escape(2.0 - 0.1 * i, 0.3, 0.1)
+        self.assertEqual(ctrl.escape_count, 0)
+
+    def test_far_from_obstacles_no_escape(self):
+        ctrl = ApfController(ApfParams(stuck_time=1.0))
+        _stall(ctrl, 30, dist=2.0, nearest=5.0, dt=0.1)
+        self.assertEqual(ctrl.escape_count, 0)
+
+    def test_escape_expires_and_sign_flips(self):
+        p = ApfParams(stuck_time=0.5, escape_time=0.5)
+        ctrl = ApfController(p)
+        sign0 = ctrl._sign
+        _stall(ctrl, 6, dt=0.1)
+        self.assertEqual(ctrl._sign, -sign0)
+        _stall(ctrl, 10, dt=0.1)   # 逃逸耗尽
+        self.assertEqual(ctrl._escape_left, 0.0)
+
+    def test_reset_clears_escape(self):
+        ctrl = ApfController(ApfParams(stuck_time=0.5))
+        _stall(ctrl, 8, dt=0.1)
+        self.assertGreater(ctrl._escape_left, 0.0)
+        ctrl.reset()
+        self.assertEqual(ctrl._escape_left, 0.0)
+        self.assertIsNone(ctrl._stuck_ref)
+
+    def test_collinear_pillar_eventually_passed(self):
+        # 目标-无人机-柱子完全共线（经典局部极小），靠逃逸绕过去
+        ob = Obstacle(2.0, 0.0, 0.0, 0.1, 1.5)
+        ok, _t, mp, _mw = simulate(ApfController(), (0, 0, 1.2),
+                                   (5, 0, 1.2), [ob], max_time=60.0)
+        self.assertTrue(ok, "共线死锁应被逃逸机制破除")
+        self.assertGreater(mp, 0.05)
+
+
+class TestWalls(unittest.TestCase):
+
+    def test_distance_outside(self):
+        w = Wall(2.0, 4.0, -0.1, 0.1)
+        d, ux, uy = _wall_distance(3.0, -1.0, w)
+        self.assertAlmostEqual(d, 0.9, places=6)
+        self.assertAlmostEqual(ux, 0.0, places=6)
+        self.assertAlmostEqual(uy, -1.0, places=6)
+
+    def test_distance_inside_shallowest(self):
+        w = Wall(2.0, 4.0, -0.1, 0.1)
+        d, ux, uy = _wall_distance(2.05, 0.0, w)
+        self.assertEqual(d, 0.0)
+        self.assertAlmostEqual(ux, -1.0, places=6)  # 沿最浅穿透轴推出
+        self.assertAlmostEqual(uy, 0.0, places=6)
+
+    def test_repulsion_from_wall(self):
+        w = Wall(2.0, 4.0, -0.1, 0.1)
+        ctrl = ApfController()
+        cmd = ctrl.step((3.0, -0.6, 1.2), (3.0, -3.0, 1.2), [], 0.1,
+                        walls=[w])
+        self.assertLess(cmd.vy, 0.0)  # 背离墙（-y）飞，但被墙斥力减速/反向
+        blocked = ctrl.step((3.0, -0.6, 1.2), (3.0, 3.0, 1.2), [], 0.1,
+                            walls=[w])
+        self.assertLess(blocked.vy, 0.3)  # 朝墙飞被顶住
+
+    def test_above_wall_no_repulsion(self):
+        w = Wall(2.0, 4.0, -0.1, 0.1, 0.0, 2.0)
+        ctrl = ApfController()
+        cmd = ctrl.step((3.0, 0.0, 2.5), (3.0, 3.0, 2.5), [], 0.1, walls=[w])
+        free = ApfController().step((3.0, 0.0, 2.5), (3.0, 3.0, 2.5), [], 0.1)
+        self.assertAlmostEqual(cmd.vy, free.vy, places=9)
+
+    def test_go_around_wall_end(self):
+        # 有限长墙挡在正前方：应沿墙滑到端头绕过去
+        w = Wall(2.0, 4.0, -0.1, 0.1, 0.0, 2.0)
+        ok, _t, _mp, mw = simulate(ApfController(), (3.0, -1.0, 1.2),
+                                   (3.0, 1.0, 1.2), [], walls=[w],
+                                   max_time=90.0)
+        self.assertTrue(ok, "应绕过墙端到达目标")
+        self.assertGreater(mw, 0.02)
+
+
+class TestBounds(unittest.TestCase):
+
+    def test_push_inward_near_edge(self):
+        b = Bounds(-0.5, 16.5, -4.0, 4.0, margin=0.3)
+        ctrl = ApfController()
+        cmd = ctrl.step((-0.4, 0.0, 1.2), (-0.4, -2.0, 1.2), [], 0.1,
+                        bounds=b)
+        self.assertGreater(cmd.force_x, 0.0)  # 左边界向内（+x）推
+
+    def test_no_force_well_inside(self):
+        b = Bounds(-0.5, 16.5, -4.0, 4.0, margin=0.3)
+        ctrl = ApfController()
+        cmd = ctrl.step((5.0, 0.0, 1.2), (8.0, 0.0, 1.2), [], 0.1, bounds=b)
+        free = ApfController().step((5.0, 0.0, 1.2), (8.0, 0.0, 1.2), [], 0.1)
+        self.assertAlmostEqual(cmd.vx, free.vx, places=9)
+
+    def test_bounds_force_capped(self):
+        b = Bounds(-0.5, 16.5, -4.0, 4.0, margin=0.3)
+        p = ApfParams(bounds_gain=100.0, bounds_max=0.8)
+        cmd = ApfController(p).step((-0.5, 0.0, 1.2), (-0.5, -2.0, 1.2),
+                                    [], 0.1, bounds=b)
+        self.assertLessEqual(cmd.force_x, 0.8 + 1e-9)
+
+
+class TestRandomLayouts(unittest.TestCase):
+    """离线回归（小规模）：随机柱列必须可穿越且不碰柱。
+
+    区域取自上游布局库 meta（world 系 x[-8.6,-5.6], y[-3.4,-0.4]），
+    按契约换算到 map：x+9.5, y+4。完整 100 布局回归见
+    test_layout_regression.py。
+    """
+
+    def test_seeded_layouts(self):
+        rng = random.Random(20261201)
+        passed = 0
+        worst = float("inf")
+        # 3×3 网格抖动布点（间距>=1.0，与上游 meta.min_center_gap 一致）。
+        # 不用纯拒绝采样：3×3 区域放 8 根接近饱和，拒绝采样会近似死循环。
+        grid = [(x, y) for x in (1.2, 2.4, 3.6) for y in (0.9, 2.1, 3.3)]
+        for trial in range(20):
+            spots = grid[:]
+            rng.shuffle(spots)
+            pillars = [Obstacle(x + rng.uniform(-0.08, 0.08),
+                                y + rng.uniform(-0.08, 0.08),
+                                0.0, 0.1, 1.5)
+                       for (x, y) in spots[:8]]
+            ok, _t, mp, _mw = simulate(
+                ApfController(), (-0.3, 2.0, 1.2), (6.9, 2.0, 1.2),
+                pillars, max_time=60.0)
+            if ok:
+                passed += 1
+            worst = min(worst, mp)
+        self.assertEqual(passed, 20, "随机柱列应全部可穿越")
+        self.assertGreater(worst, 0.05, "与柱面最小间距应 > 0.05 m")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
