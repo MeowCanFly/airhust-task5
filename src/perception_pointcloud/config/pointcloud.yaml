@@ -1,6 +1,6 @@
 # Coordinate convention and calibrated Livox mounting from docs/interfaces.md.
 map_frame: map
-sensor_frame: ""
+sensor_frame: laser_livox
 sensor_xyz: [-0.025, 0.0, 0.13]
 sensor_rpy: [0.0, 0.0, 0.0]
 

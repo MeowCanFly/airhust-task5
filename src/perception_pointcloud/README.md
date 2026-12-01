@@ -63,7 +63,7 @@ catkin_test_results
 默认值集中在 `config/pointcloud.yaml`，launch 的 `cloud_topic`、`pose_topic`、`output_topic` 参数可覆盖输入输出 topic。
 
 - `sensor_xyz`、`sensor_rpy`：Livox 相对 `base_link` 的外参，默认取接口文档的 `(-0.025, 0, 0.13)` 和零旋转。
-- `sensor_frame`：可选输入 frame 检查。当前实测 TF/frame 尚未复核，默认留空；实机确认后应设置为实际 frame。
+- `sensor_frame=laser_livox`：公开 Livox bag 与 mock 均已核对的输入 frame；置空可关闭 frame 检查。
 - `input_timeout=0.40`、`pose_timeout=0.50`：在下游 0.5 s 障碍物超时前主动失效。
 - `roi_*`、`ground_z`：map 系柱区和地面高度，不使用 world/map 固定平移代替位姿变换。
 - `voxel_leaf_size=0.03`：比第三关示例更细，避免半径 0.1 m 的柱子被过度降采样。

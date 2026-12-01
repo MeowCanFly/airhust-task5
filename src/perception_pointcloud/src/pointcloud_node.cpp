@@ -74,7 +74,7 @@ private:
 #undef LOAD_PARAM
 
     map_frame_ = pnh_.param<std::string>("map_frame", "map");
-    sensor_frame_ = pnh_.param<std::string>("sensor_frame", "");
+    sensor_frame_ = pnh_.param<std::string>("sensor_frame", "laser_livox");
     pnh_.param("input_timeout", input_timeout_, 0.40);
     pnh_.param("pose_timeout", pose_timeout_, 0.50);
     pnh_.param("publish_rate", publish_rate_, 10.0);
