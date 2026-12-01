@@ -1,0 +1,8 @@
+<launch>
+  <include file="$(find perception_vision)/launch/passage.launch">
+    <arg name="image_topic" value="/test/passage/image"/>
+    <arg name="camera_info_topic" value="/test/passage/camera_info"/>
+    <arg name="pose_topic" value="/test/passage/pose"/>
+  </include>
+  <test test-name="passage_node_integration" pkg="perception_vision" type="passage_node.py" time-limit="30"/>
+</launch>

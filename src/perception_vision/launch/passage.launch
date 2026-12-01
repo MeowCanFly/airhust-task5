@@ -1,0 +1,16 @@
+<launch>
+  <arg name="image_topic" default="/usb_cam/image_raw"/>
+  <arg name="camera_info_topic" default="/usb_cam/camera_info"/>
+  <arg name="pose_topic" default="/mavros/local_position/pose"/>
+  <arg name="passage_map_offset" default="[9.5, 4.0, 0.0]"/>
+  <arg name="gate_center_height" default="1.0"/>
+
+  <node pkg="perception_vision" type="vision_node.py" name="perception_vision" output="screen">
+    <param name="image_topic" value="$(arg image_topic)"/>
+    <param name="camera_info_topic" value="$(arg camera_info_topic)"/>
+    <param name="pose_topic" value="$(arg pose_topic)"/>
+    <param name="passage_enabled" value="true"/>
+    <rosparam param="passage_map_offset" subst_value="true">$(arg passage_map_offset)</rosparam>
+    <param name="gate_center_height" value="$(arg gate_center_height)"/>
+  </node>
+</launch>

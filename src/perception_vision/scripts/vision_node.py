@@ -3,6 +3,7 @@
 
 import os
 import sys
+from collections import deque
 
 # catkin_install_python relay scripts do not reliably put the source directory
 # on sys.path. Keep detector imports valid in both devel and install spaces.
@@ -12,7 +13,7 @@ import cv2
 import rospy
 from cv_bridge import CvBridge, CvBridgeError
 from geometry_msgs.msg import PoseStamped
-from mission_msgs.msg import RecognitionResult, RecognitionResultArray
+from mission_msgs.msg import PassageTarget, PassageTargetArray, RecognitionResult, RecognitionResultArray
 from sensor_msgs.msg import CameraInfo, Image
 
 from detectors.qr import QRDetector
@@ -26,6 +27,10 @@ class VisionNode:
         self.latest_image = None
         self.camera_info = None
         self.latest_pose = None
+        self.passage_detector = None
+        self.passage_pub = None
+        self.passage_history = {}
+        self.passage_poses = deque(maxlen=100)
 
         self.allowed_qr_text = set(rospy.get_param(
             "~qr_text", ["doubao", "qianwen", "pangu"],
@@ -35,6 +40,18 @@ class VisionNode:
         self.ground_z = float(rospy.get_param("~ground_z", 0.0))
         self.image_timeout = float(rospy.get_param("~image_timeout", 0.5))
         self.pose_timeout = float(rospy.get_param("~pose_timeout", 0.5))
+        if rospy.get_param("~passage_enabled", False):
+            from detectors.passage import PassageDetector
+
+            self.passage_detector = PassageDetector(
+                map_offset=rospy.get_param("~passage_map_offset", [9.5, 4.0, 0.0]),
+                gate_center_height=float(rospy.get_param("~gate_center_height", 1.0)),
+            )
+            self.passage_pose_skew = float(rospy.get_param("~passage_pose_skew", 0.1))
+            self.passage_pub = rospy.Publisher(
+                rospy.get_param("~passage_topic", "/vision/passage_targets"),
+                PassageTargetArray, queue_size=1,
+            )
         self.pad_detector = None
         pad_enabled = bool(rospy.get_param("~pad_enabled", False))
         if pad_enabled:
@@ -86,6 +103,46 @@ class VisionNode:
 
     def pose_cb(self, msg):
         self.latest_pose = msg
+        if self.passage_detector is not None and msg.header.frame_id == "map":
+            self.passage_poses.append(msg)
+
+    def publish_passages(self, now, frame=None, image_stamp=None, camera_info=None):
+        if self.passage_pub is None:
+            return
+        output = PassageTargetArray()
+        output.header.frame_id = "map"
+        output.header.stamp = now
+        current = {}
+        if frame is not None:
+            # Copy the bounded queue because subscriber callbacks can append concurrently.
+            poses = self.passage_poses.copy()
+            pose_msg = min(poses, key=lambda msg: abs((msg.header.stamp - image_stamp).to_sec()),
+                           default=None)
+            if (pose_msg is not None
+                    and abs((pose_msg.header.stamp - image_stamp).to_sec()) <= self.passage_pose_skew
+                    and self.is_fresh(pose_msg.header.stamp, now, self.pose_timeout)):
+                pose = pose_msg.pose
+                try:
+                    detections = self.passage_detector.detect(
+                        frame, camera_info.K,
+                        [pose.position.x, pose.position.y, pose.position.z],
+                        [pose.orientation.x, pose.orientation.y, pose.orientation.z,
+                         pose.orientation.w],
+                        self.camera_translation, self.camera_rpy,
+                    )
+                    current = {(d.kind, d.index): d for d in detections}
+                except (cv2.error, TypeError, ValueError) as error:
+                    rospy.logwarn_throttle(5.0, "Passage detection failed: %s", error)
+
+        self.passage_history.update(current)
+        for key, detection in sorted(self.passage_history.items()):
+            target = PassageTarget(kind=detection.kind, index=detection.index)
+            target.pose.position.x, target.pose.position.y, target.pose.position.z = detection.center
+            target.pose.orientation.w = 1.0
+            target.visible = key in current
+            target.confidence = detection.confidence if target.visible else 0.0
+            output.targets.append(target)
+        self.passage_pub.publish(output)
 
     @staticmethod
     def is_fresh(stamp, now, timeout):
@@ -101,25 +158,39 @@ class VisionNode:
     def process(self, _event):
         now = rospy.Time.now()
         image_msg = self.latest_image
+        camera_info = self.camera_info
+        pose_msg = self.latest_pose
         if image_msg is None:
+            self.publish_passages(now)
             self.result_pub.publish(self.empty_result(now))
             return
 
         output = self.empty_result(image_msg.header.stamp)
         if not self.is_fresh(image_msg.header.stamp, now, self.image_timeout):
+            self.publish_passages(now)
             self.result_pub.publish(output)
             return
-        if self.camera_info is None or self.latest_pose is None:
+        if camera_info is None or pose_msg is None:
+            self.publish_passages(now)
             rospy.logwarn_throttle(5.0, "Vision detection is waiting for CameraInfo and MAVROS pose")
             self.result_pub.publish(output)
             return
-        if not self.is_fresh(self.latest_pose.header.stamp, now, self.pose_timeout):
+        if not self.is_fresh(pose_msg.header.stamp, now, self.pose_timeout):
+            self.publish_passages(now)
             rospy.logwarn_throttle(5.0, "Vision detection is ignoring a stale MAVROS pose")
             self.result_pub.publish(output)
             return
 
         try:
             frame = self.bridge.imgmsg_to_cv2(image_msg, desired_encoding="bgr8")
+        except (CvBridgeError, cv2.error, TypeError, ValueError) as error:
+            rospy.logwarn_throttle(5.0, "Vision image conversion failed: %s", error)
+            self.publish_passages(now)
+            self.result_pub.publish(output)
+            return
+
+        self.publish_passages(now, frame, image_msg.header.stamp, camera_info)
+        try:
             candidates = []
             for detection in self.qr_detector.detect(frame):
                 text = detection.text.strip()
@@ -136,7 +207,7 @@ class VisionNode:
                         detection.center,
                     ))
 
-            pose = self.latest_pose.pose
+            pose = pose_msg.pose
             drone_position = [pose.position.x, pose.position.y, pose.position.z]
             drone_quaternion = [
                 pose.orientation.x,
@@ -148,7 +219,7 @@ class VisionNode:
             for label, confidence, center in candidates:
                 point = pixel_to_map(
                     center,
-                    self.camera_info.K,
+                    camera_info.K,
                     drone_position,
                     drone_quaternion,
                     self.camera_translation,
@@ -177,7 +248,7 @@ class VisionNode:
                     point[2],
                 )
             output.results = list(results.values())
-        except (CvBridgeError, cv2.error, RuntimeError, TypeError, ValueError) as error:
+        except (cv2.error, RuntimeError, TypeError, ValueError) as error:
             rospy.logwarn_throttle(5.0, "Vision processing failed: %s", error)
             output.results = []
 
