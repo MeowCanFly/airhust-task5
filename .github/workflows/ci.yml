@@ -19,6 +19,20 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends build-essential cmake python3-rosdep python3-pip libzbar0
+
+      - name: Prepare Livox ROS1 messages
+        working-directory: ws
+        run: |
+          set -eu
+          # The standard VM supplies these messages through its Livox underlay.
+          if ! grep -q '<depend>livox_ros_driver2</depend>' src/perception_pointcloud/package.xml; then
+            exit 0
+          fi
+          cp -R .github/ci/livox_ros_driver2 src/livox_ros_driver2
+
+      - name: Resolve ROS dependencies
+        working-directory: ws
+        run: |
           rosdep init || true
           rosdep update --include-eol-distros
           # CI 不启动 Gazebo，跳过模拟器的大型运行时依赖，保留编译依赖。
@@ -37,5 +51,8 @@ jobs:
         run: |
           . /opt/ros/noetic/setup.sh
           . devel/setup.sh
+          if [ -d src/livox_ros_driver2 ]; then
+            test "$(rosmsg md5 livox_ros_driver2/CustomMsg)" = e4d6829bdfe657cb6c21a746c86b21a6
+          fi
           catkin_make run_tests
           catkin_test_results
