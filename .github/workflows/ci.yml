@@ -9,6 +9,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     container: ros:noetic-ros-base
+    env:
+      DEBIAN_FRONTEND: noninteractive
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,6 +41,7 @@ jobs:
           cp -R .github/ci/livox_ros_driver2 src/livox_ros_driver2
 
       - name: Resolve ROS dependencies
+        timeout-minutes: 15
         working-directory: ws
         run: |
           rosdep init || true

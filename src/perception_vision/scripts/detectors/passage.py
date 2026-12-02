@@ -29,6 +29,14 @@ def edge_score(distance, tolerance=6.0):
     return np.maximum(0.0, 1.0 - distance / tolerance).mean(axis=1)
 
 
+def visible_mean(values, distance, minimum):
+    """Average the visible samples only when enough of the template is visible."""
+    visible = np.isfinite(distance)
+    count = visible.sum(axis=1)
+    total = np.where(visible, values, 0.0).sum(axis=1)
+    return np.divide(total, count, out=np.zeros_like(total, dtype=float), where=count >= minimum)
+
+
 class PassageDetector:
     """Use nominal map regions to associate targets and image edges to locate them."""
 
@@ -107,8 +115,10 @@ class PassageDetector:
             edge = distances(faces[:, None, :] + samples + [face_x, 0.0, 0.0])
             pos_wall, pos_gap, neg_wall, neg_gap = np.split(edge, [24, 36, 60], axis=1)
             # Allow for projection error from MAVROS pose and attitude during flight.
-            pos = edge_score(pos_wall, 10.0) * np.mean((pos_gap > 6) & np.isfinite(pos_gap), axis=1)
-            neg = edge_score(neg_wall, 10.0) * np.mean((neg_gap > 6) & np.isfinite(neg_gap), axis=1)
+            pos = (visible_mean(np.maximum(0.0, 1.0 - pos_wall / 10.0), pos_wall, 10)
+                   * visible_mean(pos_gap > 6, pos_gap, 6))
+            neg = (visible_mean(np.maximum(0.0, 1.0 - neg_wall / 10.0), neg_wall, 10)
+                   * visible_mean(neg_gap > 6, neg_gap, 6))
             face_scores.append(np.where(left, neg, np.where(right, pos, np.minimum(pos, neg))))
 
         # From inside the opening the bottom of the wall's end face remains
@@ -117,9 +127,11 @@ class PassageDetector:
         before, after = face_scores
         end_x = np.linspace(-0.08, 0.08, 13)
         end = np.column_stack((end_x, np.full(len(end_x), 0.5), np.zeros(len(end_x))))
-        pos_end = edge_score(distances(faces[:, None, :] + end))
+        pos_distance = distances(faces[:, None, :] + end)
+        pos_end = visible_mean(np.maximum(0.0, 1.0 - pos_distance / 6.0), pos_distance, 7)
         end[:, 1] = -0.5
-        neg_end = edge_score(distances(faces[:, None, :] + end))
+        neg_distance = distances(faces[:, None, :] + end)
+        neg_end = visible_mean(np.maximum(0.0, 1.0 - neg_distance / 6.0), neg_distance, 7)
         near = np.where(left, neg_end, np.where(right, pos_end, np.minimum(pos_end, neg_end)))
         # Require a longer edge as well, so a short isolated line cannot
         # identify a door or its type on its own.
