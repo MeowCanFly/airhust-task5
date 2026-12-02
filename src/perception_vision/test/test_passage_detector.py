@@ -17,6 +17,21 @@ class PassageDetectorTest(unittest.TestCase):
         distances = np.array([[1.0, 4.0, np.inf], [1.0, np.inf, np.inf], [np.inf] * 3])
         np.testing.assert_allclose(visible_mean(distances > 3, distances, 2), [0.5, 0.0, 0.0])
 
+    def test_side_gate_silhouette_requires_wall_on_correct_side(self):
+        detector = PassageDetector()
+        centers = np.array([[11.5, y, 1.0] for y in (3.5, 2.5, 1.5)])
+        for opening, wall_y in ((0, 3.0), (2, 2.0)):
+            with self.subTest(opening=opening):
+                camera = np.tile([11.5, centers[opening, 1], 1.2], (3, 1))
+
+                def sample(points):
+                    return np.where(np.isclose(points[..., 1], wall_y), 0.0, 100.0)
+
+                scores = detector._side_gate_scores(centers, camera, sample)
+                expected = np.zeros(3)
+                expected[opening] = 1.0
+                np.testing.assert_allclose(scores, expected)
+
     def test_center_gate_on_sitl_approach_with_live_pose(self):
         frame = cv2.imread(str(TEST_DIR / "data/passage_gate2_sitl.png"))
         detections = PassageDetector().detect(
@@ -51,7 +66,7 @@ class PassageDetectorTest(unittest.TestCase):
             cv2.fillConvexPoly(gray, np.vstack([corners, outer]).astype(np.int32), 95)
 
         def detect(current, stamp, image=gray, camera=position):
-            return detector._detect_middle_gate_nearby(current, stamp, image, matrix, camera, rotation)
+            return detector._detect_second_gate_nearby(current, stamp, image, matrix, camera, rotation, None)
 
         detect(gate, 1.0, camera=approach)
         detect(gate, 1.0, camera=approach)

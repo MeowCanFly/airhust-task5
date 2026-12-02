@@ -2,6 +2,7 @@
 
 from collections import deque
 from dataclasses import dataclass
+from itertools import product
 
 import cv2
 import numpy as np
@@ -9,6 +10,15 @@ import numpy as np
 from qr_geometry import OPTICAL_TO_CAMERA, quaternion_to_matrix, rpy_to_matrix
 
 from .middle_gate import fit_middle_gate
+
+
+SIDE_GATE_CORRECTIONS = np.array(sorted(
+    product((0.0, -0.03, 0.03), (0.0, 0.06, 0.12, 0.18), (0.0, -1.5, 1.5), (0.0, -1.5, 1.5)),
+    key=lambda c: (np.count_nonzero((c[0], c[2], c[3])), abs(c[1] - 0.09)),
+))
+SIDE_GATE_REFINEMENT = np.vstack((np.eye(4), -np.eye(4))) * [0.015, 0.03, 0.75, 0.75]
+SIDE_GATE_CORRECTION_MIN = np.array([-0.06, -0.06, -3.0, -3.0])
+SIDE_GATE_CORRECTION_MAX = np.array([0.06, 0.24, 3.0, 3.0])
 
 
 @dataclass(frozen=True)
@@ -48,6 +58,7 @@ class PassageDetector:
         self.gate_center_height = gate_center_height
         self.gate2_approach_observations = deque(maxlen=3)
         self.last_gate2_image_stamp = None
+        self.side_gate_correction = None
         # Search slightly beyond the nominal layout to allow map-origin error.
         gate1_x = np.linspace(-1.12, 0.12, 63)
         gate2_x = np.linspace(1.88, 2.12, 13)
@@ -73,12 +84,12 @@ class PassageDetector:
         edges = cv2.Canny(gray, 18, 36)
         distance = cv2.distanceTransform(cv2.bitwise_not(edges), cv2.DIST_L2, 3)
 
-        def distances(points):
-            optical = (points - camera_position) @ map_from_optical
+        def distances(points, position=camera_position, rotation=map_from_optical, observed=None):
+            optical = (points - position[..., None, :]) @ rotation
             depth = optical[..., 2]
             homogeneous = optical @ matrix.T
             pixels = homogeneous[..., :2] / np.maximum(depth[..., None], 0.1)
-            return sample_edge_distance(distance, pixels, depth)
+            return sample_edge_distance(distance if observed is None else observed, pixels, depth)
 
         detections = []
         for index, centers in enumerate(self.gate_centers, 1):
@@ -92,8 +103,8 @@ class PassageDetector:
             if scores[best] >= 0.52 and scores[best] - scores[competing].max() >= 0.10:
                 gate = PassageDetection("gate", index, tuple(centers_map[best]), float(scores[best]))
             if index == 2 and image_stamp is not None:
-                gate = self._detect_middle_gate_nearby(
-                    gate, image_stamp, gray, matrix, camera_position, map_from_optical)
+                gate = self._detect_second_gate_nearby(
+                    gate, image_stamp, gray, matrix, camera_position, map_from_optical, distances)
             if gate is not None:
                 detections.append(gate)
 
@@ -109,11 +120,12 @@ class PassageDetector:
                                                    float(scores[best])))
         return detections
 
-    def _detect_middle_gate_nearby(self, gate, stamp, gray, matrix, position, rotation):
+    def _detect_second_gate_nearby(self, gate, stamp, gray, matrix, position, rotation, distances):
         history = self.gate2_approach_observations
         previous_stamp = self.last_gate2_image_stamp
         if previous_stamp is not None and stamp < previous_stamp:
             history.clear()
+            self.side_gate_correction = None
         self.last_gate2_image_stamp = stamp
 
         if gate is not None:
@@ -128,12 +140,15 @@ class PassageDetector:
         if len(recent) < 2:
             return None
         xs, lanes = np.asarray(recent).T
-        lane = self.offset[1] - 1.5
+        lane = lanes[0]
         if np.any(lanes != lane) or np.ptp(xs) > 0.08:
             return None
         reference_x = float(np.median(xs))
         if abs(position[0] - reference_x) > 0.23 or abs(position[1] - lane) > 0.35:
             return None
+
+        if lane != self.offset[1] - 1.5:
+            return self._detect_side_gate(reference_x, lane, stamp, gray, position, rotation, distances)
 
         match = fit_middle_gate(gray, matrix, position, rotation, self.offset[2])
         if match is None:
@@ -143,6 +158,98 @@ class PassageDetector:
             return None
         center = (float(x), float(y), self.gate_center_height + self.offset[2])
         return PassageDetection("gate", 2, center, score)
+
+    def _detect_side_gate(self, reference_x, lane, stamp, gray, position, rotation, distances):
+        centers = self.gate_centers[1] + self.offset
+        centers = centers[abs(centers[:, 0] - reference_x) <= 0.06001]
+        rivals = centers[:, 1] != lane
+
+        # Blank regions supply neither a wall edge nor evidence of an open gap.
+        dark = (gray <= 3).astype(np.uint8)
+        observed = None
+        if dark.any():
+            dark = cv2.dilate(dark, np.ones((7, 7), np.uint8))
+            edges = cv2.Canny(gray, 18, 36)
+            edges[dark != 0] = 0
+            observed = cv2.distanceTransform(cv2.bitwise_not(edges), cv2.DIST_L2, 3)
+            observed[dark != 0] = np.inf
+
+        def evaluate(corrections):
+            dy, dz, rx, ry = corrections.T
+            zero = np.zeros(len(corrections))
+            cameras = position + np.column_stack((zero, dy, dz))
+            rotations = [cv2.Rodrigues(angles)[0]
+                         for angles in np.radians(np.column_stack((rx, ry, zero)))]
+            camera = np.repeat(cameras, len(centers), axis=0)
+            optical = np.repeat(rotation @ np.asarray(rotations), len(centers), axis=0)
+
+            def sample(points):
+                return distances(points, camera, optical, observed)
+
+            points = np.tile(centers, (len(corrections), 1))
+            return self._side_gate_scores(points, camera, sample).reshape(len(corrections), -1)
+
+        def neighbors(correction, scale):
+            return np.clip(correction + scale * SIDE_GATE_REFINEMENT,
+                           SIDE_GATE_CORRECTION_MIN, SIDE_GATE_CORRECTION_MAX)
+
+        def accept(corrections, scores, minimum, margin):
+            row, col = np.unravel_index(scores.argmax(), scores.shape)
+            score = scores[row, col]
+            if rivals[col] or score < minimum or score - scores[:, rivals].max() < margin:
+                return None
+            self.side_gate_correction = stamp, lane, corrections[row]
+            return PassageDetection("gate", 2, tuple(centers[col]), float(score))
+
+        def refine(corrections, scores):
+            best_row = np.unravel_index(scores.argmax(), scores.shape)[0]
+            refined = neighbors(corrections[best_row], 1.0)
+            return np.vstack((corrections, refined)), np.vstack((scores, evaluate(refined)))
+
+        warm = self.side_gate_correction
+        coarse = SIDE_GATE_CORRECTIONS[:20]
+        if warm is not None and warm[1] == lane and 0 < stamp - warm[0] <= 0.6:
+            nearby = np.vstack((warm[2], neighbors(warm[2], 0.67)))
+            gate = accept(nearby, evaluate(nearby), 0.58, 0.12)
+            if gate is not None:
+                return gate
+            coarse = np.vstack((nearby, coarse))
+
+        # Keep x and the candidate lanes fixed while allowing small pose errors.
+        # Every lane is scored with the same bounded set of corrections.
+        corrections, scores = refine(coarse, evaluate(coarse))
+        gate = accept(corrections, scores, 0.58, 0.12)
+        if gate is not None:
+            return gate
+        remaining = SIDE_GATE_CORRECTIONS[20:]
+        corrections, scores = refine(np.vstack((corrections, remaining)),
+                                    np.vstack((scores, evaluate(remaining))))
+        return accept(corrections, scores, 0.52, 0.10)
+
+    def _side_gate_scores(self, centers, camera, sample):
+        baseline = self.gate_scores(centers, camera, sample)
+        ground = centers.copy()
+        ground[:, 2] = self.offset[2]
+        dx = camera[:, 0] - centers[:, 0]
+        lane_y = centers[:, 1]
+        sides = []
+        for sign, required in ((1, lane_y < lane_y.max()), (-1, lane_y > lane_y.min())):
+            cap_visible = sign * (camera[:, 1] - lane_y) < 0.5
+            corners = []
+            for face in (-1, 1):
+                height = np.linspace(0.015, 0.47, 31)
+                points = np.column_stack((np.full(len(height), face * 0.1),
+                                          np.full(len(height), sign * 0.5), height))
+                edge = sample(ground[:, None, :] + points)
+                corner = visible_mean(np.maximum(0.0, 1.0 - edge / 10.0), edge, 10)
+                corners.append(np.where(cap_visible & (dx * face <= 0.1), corner, 0.0))
+            end_x = np.linspace(-0.08, 0.08, 13)
+            end = np.column_stack((end_x, np.full(len(end_x), sign * 0.5), np.zeros(len(end_x))))
+            edge = sample(ground[:, None, :] + end)
+            cap = visible_mean(np.maximum(0.0, 1.0 - edge / 6.0), edge, 7)
+            sides.append(np.where(required, np.minimum(cap, np.maximum(*corners)), 1.0))
+        silhouette = np.minimum(*sides)
+        return np.where(abs(dx) <= 0.18, np.maximum(baseline, silhouette), baseline)
 
     def gate_scores(self, centers, camera_position, distances):
         # The outer openings each have one door segment, the middle one has two.
@@ -168,7 +275,7 @@ class PassageDetector:
 
         # From inside the opening the bottom of the wall's end face remains
         # visible even when the long edges on either face are occluded.
-        dx = camera_position[0] - centers[:, 0]
+        dx = np.asarray(camera_position)[..., 0] - centers[:, 0]
         before, after = face_scores
         end_x = np.linspace(-0.08, 0.08, 13)
         end = np.column_stack((end_x, np.full(len(end_x), 0.5), np.zeros(len(end_x))))
