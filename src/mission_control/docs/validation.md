@@ -17,7 +17,8 @@ PassageTarget 常量、禁用接口和三个脚本的 catkin 安装清单。
 当前 Windows 环境没有 ROS/Gazebo，Agent 未执行 rostest 或完整仿真。
 2026-12-02 用户在 Linux VM 执行 `catkin_make run_tests_mission_control` 和
 `catkin_test_results`：24 tests，0 errors，0 failures，0 skipped。
-2026-12-02 的 ROS mock 结果由用户在 Linux VM 执行并回报日志，完整 Gazebo 仿真仍未执行。
+2026-12-02 的 ROS mock 结果由用户在 Linux VM 执行并回报日志。随后已进行 seed 42 实时
+Gazebo 联调，结果见下文；完整主线仍未通过。
 
 ## ROS mock 四场景
 
@@ -35,6 +36,34 @@ PassageTarget 常量、禁用接口和三个脚本的 catkin 安装清单。
 
 以上记录不代表真实飞控或 Gazebo 动力学验收通过。非法识别首次测试曾发现 mock 在
 SAFE_HOLD 改发空数组，导致 QR_INSPECT/SAFE_HOLD 振荡；修复后复测通过，状态机逻辑未改。
+
+### live_gazebo 联调记录
+
+| 日期 | 提交 | seed | 输入 | 结果 | 首个阻断点 |
+| --- | --- | ---: | --- | --- | --- |
+| 2026-12-02 | `8e2d4f3` | 42 | `live_gazebo` | FAIL | PX4 尚未 ready 时 arming 连续失败 3 次，进入 ABORT；同时 `/livox/lidar` 无输入 |
+| 2026-12-02 | `8e2d4f3` + `65fa403` | 42 | `live_gazebo` | PARTIAL | 起飞、悬停和柱区推进已通过；GATE_ALIGN 无 `gate/1` 跟踪目标，进入 SAFE_HOLD/ABORT |
+
+日志目录：`/home/airhust/.ros/log/68628af8-ee43-11f1-999b-9145f61c4a17/`。
+该轮还触发了视觉依赖运行时 AutoUpdate；干净验收环境应先预装依赖并重启，不得依赖运行时安装。
+
+bringup 已将 `fcu_action_timeout` 调到 12 秒、`service_max_failures` 调到 10，
+仅用于覆盖 PX4 SITL 启动期。后续复测已通过解锁、起飞、悬停和柱区推进，
+但这不等于完整主线通过。Livox 无输入属于独立阻塞，复测前必须确认真实 `/livox/lidar`
+持续出帧。
+
+后续 Livox 复测使用仓库外 `~/livox_debug_models/livox_mid360` 覆盖，为 `laser_livox`
+ray 传感器补充 `<always_on>true</always_on>`。实测 `/livox/lidar` 约 9.9 Hz，点云节点
+持续输出障碍物数量，说明输入链路已恢复。
+
+当前 seed 42 的首个主线阻断为视觉门检测：进入 GATE_ALIGN 后
+`/vision/passage_targets` 持续为空，状态机报告 `Current passage gate/1 is not tracked`，
+随后 SAFE_HOLD/ABORT。CameraInfo 和 MAVROS 位姿均存在，`passage_enabled=true`，需由视觉
+方向结合实际 1.2 m 高度、图像与位姿时间差继续定位。不得用历史门位姿绕过该阻断。
+
+本轮日志目录：`/home/airhust/.ros/log/246a68ae-ee46-11f1-999b-9145f61c4a17/`。
+输入 bag：`~/airhust_data/integration/seed42_gate_inputs.bag`（约 29.3 MB，含图像、
+CameraInfo、MAVROS 位姿、门目标和任务状态；不提交 Git）。
 
 ### 复现命令
 
@@ -138,4 +167,5 @@ grep -E 'LAYOUT seed=| -> |SAFE_HOLD|MISSION ABORT' /tmp/mission_seed42.log
 | 2026 | 待测 | 待测 | 待测 | 待测 |
 
 完整验收要求每次从 INIT 到 DONE，并记录实际 LAYOUT、全部状态迁移、碰撞/中止原因和
-异常注入结果。当前点云与避障节点尚未接入，因此在补齐前不应把任何 seed 标为完成。
+异常注入结果。当前实时点云、视觉、避障和状态机已接入，但 seed 42 尚未完成，
+不应把任何 seed 标为完成。
