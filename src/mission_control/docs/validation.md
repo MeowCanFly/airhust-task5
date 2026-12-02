@@ -14,7 +14,9 @@ SAFE_HOLD 恢复、FCU 断连、map 跳变、服务连续失败、16 状态集�
 新增静态检查覆盖 mock 节点名、6 个输入 topic、3 个 MAVROS 服务、4 个场景、
 PassageTarget 常量、禁用接口和三个脚本的 catkin 安装清单。
 
-当前 Windows 环境没有 ROS/Gazebo，Agent 未执行 `catkin_make`、rostest 或完整仿真。
+当前 Windows 环境没有 ROS/Gazebo，Agent 未执行 rostest 或完整仿真。
+2026-12-02 用户在 Linux VM 执行 `catkin_make run_tests_mission_control` 和
+`catkin_test_results`：24 tests，0 errors，0 failures，0 skipped。
 2026-12-02 的 ROS mock 结果由用户在 Linux VM 执行并回报日志，完整 Gazebo 仿真仍未执行。
 
 ## ROS mock 四场景
@@ -29,10 +31,10 @@ PassageTarget 常量、禁用接口和三个脚本的 catkin 安装清单。
 | stalled：pose | 通过 | TAKEOFF -> SAFE_HOLD（Map pose invalid or timed out）-> ABORT |
 | invalid：all | 通过 | CROSS_OBSTACLES -> SAFE_HOLD（Obstacle input invalid）-> ABORT |
 | invalid：passage | 通过 | GATE_ALIGN -> SAFE_HOLD（gate/1 不可见）-> ABORT |
-| invalid：recognition | 修复后待复测 | 首次发现 mock 在 SAFE_HOLD 改发空数组，导致 QR_INSPECT/SAFE_HOLD 振荡；已修复 mock，状态机逻辑未改 |
+| invalid：recognition | 通过 | 修复后 QR_INSPECT 只进入一次 SAFE_HOLD，持续无效后 ABORT；无恢复振荡，未进入 PAD_SEARCH |
 
-以上记录不代表真实飞控或 Gazebo 动力学验收通过。非法识别修复后必须复测，预期只进入一次
-SAFE_HOLD，持续失效后 ABORT，不得再出现自动恢复到 QR_INSPECT 的循环。
+以上记录不代表真实飞控或 Gazebo 动力学验收通过。非法识别首次测试曾发现 mock 在
+SAFE_HOLD 改发空数组，导致 QR_INSPECT/SAFE_HOLD 振荡；修复后复测通过，状态机逻辑未改。
 
 ### 复现命令
 
