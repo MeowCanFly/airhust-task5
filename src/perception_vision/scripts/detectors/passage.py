@@ -1,11 +1,14 @@
 """Match the visible edges of the Task 5 structures in the downward image."""
 
+from collections import deque
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
 
 from qr_geometry import OPTICAL_TO_CAMERA, quaternion_to_matrix, rpy_to_matrix
+
+from .middle_gate import fit_middle_gate
 
 
 @dataclass(frozen=True)
@@ -43,6 +46,8 @@ class PassageDetector:
     def __init__(self, map_offset=(9.5, 4.0, 0.0), gate_center_height=1.0):
         self.offset = np.asarray(map_offset, dtype=float)
         self.gate_center_height = gate_center_height
+        self.gate2_approach_observations = deque(maxlen=3)
+        self.last_gate2_image_stamp = None
         # Search slightly beyond the nominal layout to allow map-origin error.
         gate1_x = np.linspace(-1.12, 0.12, 63)
         gate2_x = np.linspace(1.88, 2.12, 13)
@@ -54,7 +59,7 @@ class PassageDetector:
                                       for y in np.linspace(-5.45, -3.55, 51)])
 
     def detect(self, frame, camera_matrix, drone_position, drone_quaternion,
-               camera_translation, camera_rpy):
+               camera_translation, camera_rpy, *, image_stamp=None):
         matrix = np.asarray(camera_matrix, dtype=float).reshape(3, 3)
         if not np.isfinite(matrix).all() or min(matrix[0, 0], matrix[1, 1]) <= 0:
             raise ValueError("passage detection requires calibrated focal lengths")
@@ -83,9 +88,14 @@ class PassageDetector:
             # Reject competing door types or positions in the same x band.
             competing = ((centers[:, 1] != centers[best, 1])
                          | (abs(centers[:, 0] - centers[best, 0]) > 0.12))
+            gate = None
             if scores[best] >= 0.52 and scores[best] - scores[competing].max() >= 0.10:
-                detections.append(PassageDetection("gate", index, tuple(centers_map[best]),
-                                                   float(scores[best])))
+                gate = PassageDetection("gate", index, tuple(centers_map[best]), float(scores[best]))
+            if index == 2 and image_stamp is not None:
+                gate = self._detect_middle_gate_nearby(
+                    gate, image_stamp, gray, matrix, camera_position, map_from_optical)
+            if gate is not None:
+                detections.append(gate)
 
         # At high altitude the feet are only a few pixels wide, so unrelated
         # edges can bias the center even when the template scores well.
@@ -98,6 +108,41 @@ class PassageDetector:
                 detections.append(PassageDetection("ring", 1, tuple(centers_map[best]),
                                                    float(scores[best])))
         return detections
+
+    def _detect_middle_gate_nearby(self, gate, stamp, gray, matrix, position, rotation):
+        history = self.gate2_approach_observations
+        previous_stamp = self.last_gate2_image_stamp
+        if previous_stamp is not None and stamp < previous_stamp:
+            history.clear()
+        self.last_gate2_image_stamp = stamp
+
+        if gate is not None:
+            x, y, _ = gate.center
+            if stamp != previous_stamp and position[0] < x - 0.23:
+                history.append((stamp, x, y))
+            return gate
+
+        # Require two distinct approach images. Their estimates only constrain
+        # the search region and cannot produce a detection by themselves.
+        recent = [(x, y) for seen, x, y in history if 0 < stamp - seen <= 12.0]
+        if len(recent) < 2:
+            return None
+        xs, lanes = np.asarray(recent).T
+        lane = self.offset[1] - 1.5
+        if np.any(lanes != lane) or np.ptp(xs) > 0.08:
+            return None
+        reference_x = float(np.median(xs))
+        if abs(position[0] - reference_x) > 0.23 or abs(position[1] - lane) > 0.35:
+            return None
+
+        match = fit_middle_gate(gray, matrix, position, rotation, self.offset[2])
+        if match is None:
+            return None
+        (x, y), score = match
+        if abs(x - reference_x) > 0.10 or abs(y - lane) > 0.10:
+            return None
+        center = (float(x), float(y), self.gate_center_height + self.offset[2])
+        return PassageDetection("gate", 2, center, score)
 
     def gate_scores(self, centers, camera_position, distances):
         # The outer openings each have one door segment, the middle one has two.

@@ -8,7 +8,8 @@ import numpy as np
 TEST_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(TEST_DIR.parent / "scripts"))
 
-from detectors.passage import PassageDetector, visible_mean
+from detectors.passage import PassageDetection, PassageDetector, visible_mean
+from qr_geometry import OPTICAL_TO_CAMERA, rpy_to_matrix
 
 
 class PassageDetectorTest(unittest.TestCase):
@@ -31,3 +32,41 @@ class PassageDetectorTest(unittest.TestCase):
         self.assertAlmostEqual(x, 11.5, delta=0.10)
         self.assertAlmostEqual(y, 2.5)
         self.assertAlmostEqual(z, 1.0)
+
+    def test_middle_gate_uses_distinct_approach_images_and_current_corners(self):
+        detector = PassageDetector()
+        matrix = np.array([[385.36, 0.0, 320.5], [0.0, 385.36, 240.5], [0.0, 0.0, 1.0]])
+        rotation = rpy_to_matrix([0.0, np.pi / 2, 0.0]) @ OPTICAL_TO_CAMERA
+        position = np.array([11.35, 2.52, 1.20])
+        approach = np.array([10.65, 2.52, 2.00])
+        gate = PassageDetection("gate", 2, (11.48, 2.5, 1.0), 0.75)
+
+        # Draw opposite wall ends with both physical corners inside the image.
+        gray = np.full((480, 640), 255, dtype=np.uint8)
+        for sign, border in ((1, 0), (-1, 639)):
+            points = np.array([[11.4, 2.5 + sign * 0.5, 0.0], [11.6, 2.5 + sign * 0.5, 0.0]])
+            projected = (points - position) @ rotation @ matrix.T
+            corners = np.rint(projected[:, :2] / projected[:, 2:]).astype(np.int32)
+            outer = [(border, corners[1, 1]), (border, corners[0, 1] - 38)]
+            cv2.fillConvexPoly(gray, np.vstack([corners, outer]).astype(np.int32), 95)
+
+        def detect(current, stamp, image=gray, camera=position):
+            return detector._detect_middle_gate_nearby(current, stamp, image, matrix, camera, rotation)
+
+        detect(gate, 1.0, camera=approach)
+        detect(gate, 1.0, camera=approach)
+        self.assertIsNone(detect(None, 2.0))
+        detect(gate, 3.0, camera=approach)
+        found = detect(None, 11.0)
+        self.assertIsNotNone(found)
+        np.testing.assert_allclose(found.center, [11.5, 2.5, 1.0], atol=0.01)
+        self.assertGreaterEqual(found.confidence, 0.52)
+
+        black = np.zeros_like(gray)
+        half = gray.copy()
+        half[:, :320] = 0
+        self.assertIsNone(detect(None, 11.2, black))
+        self.assertIsNone(detect(None, 11.4, half))
+        self.assertIsNone(detect(None, 14.0))
+        self.assertIsNone(detect(None, 0.0))
+        self.assertIsNone(detect(None, 11.0))
