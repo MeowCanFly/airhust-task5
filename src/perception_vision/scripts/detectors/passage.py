@@ -6,6 +6,10 @@ import cv2
 import numpy as np
 
 from qr_geometry import OPTICAL_TO_CAMERA, quaternion_to_matrix, rpy_to_matrix
+from .ring_feet import fit_ring_feet
+
+
+RING_CENTER_HEIGHT = 1.2
 
 
 @dataclass(frozen=True)
@@ -49,9 +53,11 @@ class PassageDetector:
         self.gate_centers = [np.array([(x, y, gate_center_height)
                                        for x in xs for y in (-0.5, -1.5, -2.5)])
                              for xs in (gate1_x, gate2_x)]
-        self.ring_centers = np.array([(x, y, 1.2)
+        self.ring_centers = np.array([(x, y, RING_CENTER_HEIGHT)
                                       for x in np.linspace(-1.15, 1.65, 71)
                                       for y in np.linspace(-5.45, -3.55, 51)])
+        xy = self.ring_centers[:, :2] + self.offset[:2]
+        self.ring_bounds = np.array([xy.min(axis=0), xy.max(axis=0)])
 
     def detect(self, frame, camera_matrix, drone_position, drone_quaternion,
                camera_translation, camera_rpy):
@@ -97,6 +103,13 @@ class PassageDetector:
             if scores[best] >= 0.38 and scores[best] - scores[far].max() >= 0.10:
                 detections.append(PassageDetection("ring", 1, tuple(centers_map[best]),
                                                    float(scores[best])))
+            else:
+                feet = fit_ring_feet(gray, matrix, camera_position, map_from_optical,
+                                     self.offset[2], self.ring_bounds)
+                if feet is not None:
+                    (x, y), confidence = feet
+                    center = (float(x), float(y), RING_CENTER_HEIGHT + self.offset[2])
+                    detections.append(PassageDetection("ring", 1, center, confidence))
         return detections
 
     def gate_scores(self, centers, camera_position, distances):

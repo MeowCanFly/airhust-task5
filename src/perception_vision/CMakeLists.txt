@@ -29,6 +29,7 @@ install(FILES
   scripts/detectors/pad.py
   scripts/detectors/passage.py
   scripts/detectors/qr.py
+  scripts/detectors/ring_feet.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}/detectors)
 install(DIRECTORY launch/
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/launch)
