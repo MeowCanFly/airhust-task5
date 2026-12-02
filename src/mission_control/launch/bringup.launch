@@ -13,11 +13,11 @@
     </include>
 
     <include if="$(arg enable_vision)" file="$(find perception_vision)/launch/pad.launch"/>
+    <include file="$(find perception_pointcloud)/launch/pointcloud.launch"/>
+    <include file="$(find planning_avoidance)/launch/avoidance.launch"/>
 
     <node pkg="mission_control" type="mission_node.py" name="mission_control" output="screen">
         <param name="passage_mode" value="$(arg passage_mode)"/>
         <param name="return_corridor_enabled" value="false"/>
     </node>
-
-    <!-- 点云与避障包尚未提供节点；就绪后在此接入，完整飞行前不得省略。 -->
 </launch>
