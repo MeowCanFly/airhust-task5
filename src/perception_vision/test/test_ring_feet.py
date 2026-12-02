@@ -7,7 +7,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
-from detectors.ring_feet import fit_ring_feet
+from detectors.ring_feet import HEIGHT, WIDTH, _foot_pair, fit_ring_feet
 from qr_geometry import OPTICAL_TO_CAMERA, rpy_to_matrix
 
 
@@ -37,3 +37,19 @@ class RingFeetTest(unittest.TestCase):
                 np.testing.assert_allclose(match[0], center, atol=0.04)
                 cv2.fillConvexPoly(gray, feet[0], 252)
                 self.assertIsNone(fit_ring_feet(gray, matrix, position, rotation, 0.0, bounds))
+
+
+    def test_ground_contact_next_to_a_darker_floor_region(self):
+        image = np.full((HEIGHT, WIDTH), 255, dtype=np.float32)
+        valid = np.ones_like(image)
+        row, left, right = 140, 80, 280
+        image[:, :left - 15] = 123
+        image[row - 18:row, right:right + 21] = 102
+        self.assertIsNone(_foot_pair(image, valid))
+
+        image[row - 18:row, left - 21:left] = 102
+        match = _foot_pair(image, valid)
+        self.assertIsNotNone(match)
+        np.testing.assert_allclose(match[:2], [(left + right) / 2, row], atol=3)
+        image[row - 18:row, right:right + 21] = 255
+        self.assertIsNone(_foot_pair(image, valid))

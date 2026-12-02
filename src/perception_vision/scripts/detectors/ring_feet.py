@@ -6,7 +6,8 @@ import numpy as np
 
 # Ground-plane raster at 5 mm per pixel. The inner edges of the legs are 1 m apart.
 SCALE = 200
-HALF_WIDTH = 0.81
+# Leave room for the outside patches when the camera is laterally offset.
+HALF_WIDTH = 0.90
 RANGE = 1.26
 WIDTH = round(2 * HALF_WIDTH * SCALE)
 HEIGHT = round(RANGE * SCALE)
@@ -44,10 +45,18 @@ def _contact_score(image, valid, outward, contact):
     inside_gap = _patch_mean(image, (11, 4), -outward * 8, -3)
     outside_leg = _patch_mean(image, (8, 4), outward * 24, -3)
     above = _patch_mean(image, (10, 4), outward * 9, -7)
-    contrast = np.minimum.reduce((floor - foot, inside_gap - foot,
-                                  (outside_leg - foot) * 1.15, (floor - above) * 1.3))
+    outside_floor = _patch_mean(image, (8, 4), outward * 24, 4)
+    contact_contrast = floor - foot
+    outside_contrast = (outside_leg - foot) * 1.15
+    # At a floor color boundary, the outside patch can be dim in both rows.
+    # Require the contact to be stronger than the change in that outside patch.
+    dim_background = (floor - outside_floor >= 25) & (outside_leg - foot >= 12)
+    local_contrast = contact_contrast - np.abs(outside_floor - outside_leg)
+    outside_contrast = np.maximum(outside_contrast, np.where(dim_background, local_contrast, 0.0))
+    contrast = np.minimum.reduce((contact_contrast, inside_gap - foot,
+                                  outside_contrast, (floor - above) * 1.3))
     in_frame = ((_patch_mean(valid, (30, 15), outward * 2, -1) > 0.995)
-                & (_patch_mean(valid, (8, 4), outward * 24, -3) > 0.995))
+                & (_patch_mean(valid, (8, 11), outward * 24, 0) > 0.995))
     edge_support = _patch_mean(contact, (13, 1), outward * 10, 0) >= 0.76
     score = np.where(in_frame & edge_support, np.clip((contrast - 20) / 105, 0, 1), 0)
     # Patch offsets cannot wrap around the np.roll boundaries.
