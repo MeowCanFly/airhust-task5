@@ -42,10 +42,16 @@ mavros 1.20.1 setpoint_raw.cpp）；节点**不做预转换**，否则双重转�
 | `valid=true` 且空列表 | 正常结果（没有柱子），照常飞 |
 | 其他阶段障碍失效 | 忽略柱子内容（墙体/边界仍生效），不悬停 |
 | GATE_CROSS / RING_CROSS（可配） | 低速 `~low_v_max`（默认 0.3 m/s） |
+| GATE_ALIGN/GATE_CROSS/RING_ALIGN/RING_CROSS（`~precise_yaw_states`） | **偏航冻结**为进入该状态时的航向，不追方位角（#13：避免转机头致门/环失锁） |
+| 导航近目标（水平距离 < `~yaw_freeze_dist`） | 偏航保持当前航向（方位角对小位移敏感，会摆出大角度） |
 | 到达目标（`~reach_tol`） | 悬停保持，等新目标 |
 
 悬停不做高度夹取（贴地等目标时不会被 `~min_z` 夹成"擅自起飞"）；
 导航 setpoint 高度夹在 `[~min_z, ~max_z]`，XY 硬夹在场地边界内。
+
+**悬停锚定（#13）**：进入安全保持（SAFE_HOLD/超时/失锁/到点等）时，把位置与航向
+**冻结在进入时刻的锚点**，之后逐拍发同一 setpoint，位置闭环主动把漂移拉回锚点；
+不再逐拍追随当前位姿（那会让 setpoint 跟着漂、无拉回力）。恢复导航或收到新目标时清除锚点。
 
 ## 算法
 
@@ -89,7 +95,7 @@ scripts/selfcheck.py       集成自检（真实 ROS 传输，逐项 PASS/FAIL�
 launch/avoidance.launch    单独启动，全部参数暴露为 arg
 launch/selfcheck.launch    一键自检（avoidance_node + selfcheck，仅需 roscore）
 tests/test_apf_core.py     30 项核心单测
-tests/test_avoidance_node.py  33 项节点契约单测（ROS 桩，无 roscore）
+tests/test_avoidance_node.py  41 项节点契约单测（ROS 桩，无 roscore）
 tests/test_selfcheck.py    22 项自检单测（判定函数 + mock 消息 + 投递 wiring）
 tests/test_layout_regression.py  上游 100 布局 × 5 航线离线回归
 tests/ros_stubs.py         最小 ROS 桩
@@ -160,6 +166,8 @@ bag 仅含原始 `/livox/lidar` 与位姿，**不含** `/pointcloud/obstacles`�
 | ~v_max / ~vz_max | 0.8 / 0.4 | 水平 / 垂直速度上限 m/s |
 | ~low_v_max | 0.3 | 低速状态上限 |
 | ~low_speed_states | GATE_CROSS,RING_CROSS | 逗号分隔 |
+| ~precise_yaw_states | GATE_ALIGN,GATE_CROSS,RING_ALIGN,RING_CROSS | 偏航冻结状态（#13），逗号分隔 |
+| ~yaw_freeze_dist | 0.6 | 导航近目标偏航冻结距离 m |
 | ~walls | 见上表 | "xmin,xmax,ymin,ymax[,zmin,zmax];…" |
 | ~bounds | -0.5,16.5,-4,4 | 场地边界 |
 | ~bounds_margin | 0.3 | 边界回复力作用距离 |
@@ -180,8 +188,9 @@ bag 仅含原始 `/livox/lidar` 与位姿，**不含** `/pointcloud/obstacles`�
 本机（Windows，无 ROS）已跑通：
 
 - `test_apf_core.py`：**30 项通过**（引力/斥力/限幅/z 判定/切向/逃逸/墙/边界/20 组随机柱列）。
-- `test_avoidance_node.py`：**33 项通过**（valid 语义、四类输入、超时、锁存目标、
-  低速、状态保持、type_mask、ENU 直发、边界夹取、**从不创建服务代理**）。
+- `test_avoidance_node.py`：**41 项通过**（valid 语义、四类输入、超时、锁存目标、
+  低速、状态保持、type_mask、ENU 直发、边界夹取、**从不创建服务代理**，
+  以及 #13 精确阶段偏航冻结/近目标冻结/悬停锚定抗漂移）。
 - `test_selfcheck.py`：**22 项通过**（判定函数边界、mock 消息 center 字段/valid 语义、
   桩投递 wiring 下三种输入真实驱动节点）。
 - `test_layout_regression.py`：上游 **100 布局 × 5 航线 = 500/500 通过**，
@@ -204,3 +213,5 @@ PX4 OFFBOARD 时序——需在标准 VM 按上文命令复核。
 3. 门/环结构不建模，精确通过依赖 mission_control 的目标与低速状态。
 4. 只处理圆柱障碍（契约 §3.1），动态障碍不在 v1 范围。
 5. 平面运动假设：从位姿四元数直接取 yaw（RP 很小）；大姿态机动下需改用 tf。
+6. 精确阶段偏航冻结为进入时航向；若任务需要主动对准门/环朝向，由 mission_control
+   通过目标朝向或专门对准段处理，或从 `~precise_yaw_states` 移除相应状态。
