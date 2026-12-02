@@ -221,10 +221,11 @@ class MockMissionInput(object):
         recognition.header.stamp = now
         recognition.header.frame_id = "map"
         if self.scenario == "invalid" and self.invalid_input in ("all", "recognition"):
-            if state in ("QR_INSPECT", "PAD_SEARCH", "PAD_APPROACH"):
-                recognition.results = [
-                    self.make_recognition("qr:invalid", 13.0, 0.0, now)
-                ]
+            # Keep the fault active during SAFE_HOLD; otherwise a valid empty
+            # frame would make the state machine oscillate between hold and QR.
+            recognition.results = [
+                self.make_recognition("qr:invalid", 13.0, 0.0, now)
+            ]
         elif self.scenario == "normal":
             if state == "QR_INSPECT":
                 recognition.results = [
