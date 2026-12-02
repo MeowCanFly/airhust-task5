@@ -1,0 +1,26 @@
+<launch>
+  <arg name="cloud_topic" default="/livox/lidar"/>
+  <arg name="pose_topic" default="/mavros/local_position/pose"/>
+  <arg name="output_topic" default="/pointcloud/obstacles"/>
+  <arg name="config" default="$(find perception_pointcloud)/config/pointcloud.yaml"/>
+  <arg name="mock" default="false"/>
+  <arg name="mock_scenario" default="normal"/>
+  <arg name="mock_yaw" default="0.3"/>
+
+  <node pkg="perception_pointcloud" type="pointcloud_node"
+        name="perception_pointcloud" output="screen">
+    <rosparam file="$(arg config)" command="load"/>
+    <param name="cloud_topic" value="$(arg cloud_topic)"/>
+    <param name="pose_topic" value="$(arg pose_topic)"/>
+    <param name="output_topic" value="$(arg output_topic)"/>
+  </node>
+
+  <node if="$(arg mock)" pkg="perception_pointcloud" type="mock_pointcloud_publisher"
+        name="mock_pointcloud" output="screen">
+    <rosparam file="$(arg config)" command="load"/>
+    <param name="cloud_topic" value="$(arg cloud_topic)"/>
+    <param name="pose_topic" value="$(arg pose_topic)"/>
+    <param name="scenario" value="$(arg mock_scenario)"/>
+    <param name="yaw" value="$(arg mock_yaw)"/>
+  </node>
+</launch>
