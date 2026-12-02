@@ -2,16 +2,22 @@
     <!-- 完整任务入口：地图仿真 + 各功能节点 -->
     <arg name="seed" default="0"/>
     <arg name="gui" default="true"/>
+    <arg name="interactive" default="false"/>
+    <arg name="enable_vision" default="true"/>
+    <arg name="passage_mode" default="gate"/>
 
     <include file="$(find airhust_complete_mission)/launch/mission.launch">
         <arg name="seed" value="$(arg seed)"/>
         <arg name="gui" value="$(arg gui)"/>
+        <arg name="interactive" value="$(arg interactive)"/>
     </include>
 
-    <!-- 各功能节点在此接入（脚本就绪后取消注释），例如：
-    <node pkg="perception_pointcloud" type="pointcloud_node.py" name="perception_pointcloud" output="screen"/>
-    <node pkg="perception_vision" type="vision_node.py" name="perception_vision" output="screen"/>
-    <node pkg="planning_avoidance" type="avoidance_node.py" name="planning_avoidance" output="screen"/>
-    <node pkg="mission_control" type="mission_node.py" name="mission_control" output="screen"/>
-    -->
+    <include if="$(arg enable_vision)" file="$(find perception_vision)/launch/pad.launch"/>
+
+    <node pkg="mission_control" type="mission_node.py" name="mission_control" output="screen">
+        <param name="passage_mode" value="$(arg passage_mode)"/>
+        <param name="return_corridor_enabled" value="false"/>
+    </node>
+
+    <!-- 点云与避障包尚未提供节点；就绪后在此接入，完整飞行前不得省略。 -->
 </launch>

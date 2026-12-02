@@ -1,0 +1,575 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+import ast
+import math
+import sys
+import unittest
+from pathlib import Path
+
+PACKAGE_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PACKAGE_DIR / "scripts"))
+
+from mission_state_machine import (  # noqa: E402
+    FlightStateSample,
+    Goal,
+    MissionConfig,
+    MissionStateMachine,
+    ObstacleBatch,
+    PassageBatch,
+    PassageItem,
+    PoseSample,
+    RecognitionBatch,
+    RecognitionItem,
+    SetpointSample,
+    States,
+)
+
+
+def recognition(stamp, labels):
+    items = []
+    for label in labels:
+        items.append(RecognitionItem(
+            label=label,
+            stamp=stamp,
+            frame_id="map",
+            confidence=0.9,
+            x=15.0 if label.startswith("pad:") else 13.0,
+            y=2.0 if label.startswith("pad:") else 0.0,
+            z=0.0,
+        ))
+    return RecognitionBatch(
+        stamp=stamp, received=stamp, frame_id="map", items=items
+    )
+
+
+def passage(stamp, kind="gate", index=1, visible=True):
+    if kind == "gate":
+        x = 8.6 if index == 1 else 11.5
+        y = -2.5 if index == 1 else -1.5
+        z = 1.0
+    else:
+        x, y, z = 8.8, -4.5, 1.2
+    return PassageBatch(
+        stamp=stamp,
+        received=stamp,
+        frame_id="map",
+        targets=[PassageItem(
+            kind=kind,
+            index=index,
+            visible=visible,
+            confidence=0.9,
+            x=x,
+            y=y,
+            z=z,
+            orientation=(0.0, 0.0, 0.0, 1.0),
+        )],
+    )
+
+
+def obstacles(stamp, valid=True):
+    return ObstacleBatch(
+        stamp=stamp, received=stamp, frame_id="map", valid=valid
+    )
+
+
+def common_inputs(machine, stamp, pose=(0.0, 0.0, 1.2),
+                  connected=True, armed=True, mode="OFFBOARD"):
+    machine.add_fcu_state(FlightStateSample(
+        received=stamp, connected=connected, armed=armed, mode=mode
+    ))
+    machine.add_setpoint(SetpointSample(stamp=stamp, received=stamp))
+    machine.add_pose(PoseSample(
+        stamp=stamp,
+        received=stamp,
+        frame_id="map",
+        x=pose[0],
+        y=pose[1],
+        z=pose[2],
+    ))
+
+
+def update(machine, stamp, service_success=True):
+    machine.update(stamp)
+    for request in machine.drain_services():
+        machine.complete_service(request.name, service_success)
+
+
+def focused_machine(state, passage_mode="gate", qr_category="doubao"):
+    config = MissionConfig(passage_mode=passage_mode)
+    machine = MissionStateMachine(config)
+    machine.initialized = True
+    machine.last_now = 9.9
+    machine.qr_category = qr_category
+    if state == States.QR_INSPECT:
+        pose = (13.0, 0.0, 1.2)
+    elif state == States.TAKEOFF:
+        pose = (0.0, 0.0, 0.0)
+    elif state in (States.PAD_SEARCH, States.PAD_APPROACH):
+        pose = (15.0, 2.0, 1.2)
+    elif state in (States.GATE_ALIGN, States.GATE_CROSS):
+        pose = (7.8, -2.5, 1.0)
+    elif state in (States.RING_ALIGN, States.RING_CROSS):
+        pose = (8.0, -4.5, 1.2)
+    else:
+        pose = (0.0, 0.0, 1.2)
+    if state == States.PAD_APPROACH:
+        machine.pad_target = RecognitionItem(
+            label="pad:doubao",
+            stamp=10.0,
+            frame_id="map",
+            confidence=0.9,
+            x=15.0,
+            y=2.0,
+            z=0.0,
+        )
+    common_inputs(machine, 10.0, pose=pose)
+    machine._transition(state, 10.0, "test setup")
+    return machine
+
+
+class StateMachineTest(unittest.TestCase):
+    def test_exact_state_contract(self):
+        self.assertEqual(States.ALL, (
+            "INIT", "TAKEOFF", "HOVER_3S", "CROSS_OBSTACLES",
+            "GATE_ALIGN", "GATE_CROSS", "RING_ALIGN", "RING_CROSS",
+            "RETURN_CORRIDOR", "QR_INSPECT", "PAD_SEARCH",
+            "PAD_APPROACH", "LAND", "DONE", "SAFE_HOLD", "ABORT",
+        ))
+        self.assertEqual(len(States.ALL), 16)
+        with self.assertRaises(ValueError):
+            MissionStateMachine(MissionConfig(return_corridor_enabled=True))
+
+    def test_nominal_gate_mainline(self):
+        machine = MissionStateMachine(MissionConfig(max_position_jump=1000.0))
+        now = 0.0
+        pose = (0.0, 0.0, 0.0)
+        for _ in range(10):
+            now = round(now + 0.1, 3)
+            common_inputs(machine, now, pose=pose, armed=False, mode="MANUAL")
+            update(machine, now)
+        self.assertEqual(machine.state, States.INIT)
+        self.assertFalse(machine.service_success)
+
+        now = round(now + 0.1, 3)
+        common_inputs(machine, now, pose=pose, armed=False, mode="MANUAL")
+        update(machine, now)
+        self.assertEqual(machine.state, States.INIT)
+        self.assertGreaterEqual(now - machine.setpoint_stream_since, 1.0)
+        self.assertTrue(machine.service_success.get("set_mode"))
+        self.assertNotIn("arming", machine.service_success)
+
+        now += 0.1
+        common_inputs(machine, now, pose=pose, armed=False, mode="OFFBOARD")
+        update(machine, now)
+        self.assertEqual(machine.state, States.TAKEOFF)
+
+        now += 0.1
+        common_inputs(machine, now, pose=(0.0, 0.0, 1.2), armed=True)
+        update(machine, now)
+        self.assertEqual(machine.state, States.HOVER_3S)
+
+        now += 0.1
+        common_inputs(machine, now, pose=(0.0, 0.0, 1.2))
+        update(machine, now)
+        now += 3.0
+        common_inputs(machine, now, pose=(0.0, 0.0, 1.2))
+        update(machine, now)
+        self.assertEqual(machine.state, States.CROSS_OBSTACLES)
+        self.assertEqual(machine.goal, Goal(6.5, 0.0, 1.2))
+
+        now += 0.1
+        common_inputs(machine, now, pose=(6.5, 0.0, 1.2))
+        machine.add_obstacles(obstacles(now))
+        update(machine, now)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertEqual(machine.current_passage_index, 1)
+
+        now += 0.1
+        common_inputs(machine, now, pose=(7.8, -2.5, 1.0))
+        machine.add_passage_targets(passage(now, index=1))
+        update(machine, now)
+        self.assertEqual(machine.state, States.GATE_CROSS)
+
+        now += 0.1
+        common_inputs(machine, now, pose=(9.4, -2.5, 1.0))
+        machine.add_passage_targets(passage(now, index=1))
+        update(machine, now)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertEqual(machine.current_passage_index, 2)
+
+        now += 0.1
+        common_inputs(machine, now, pose=(10.7, -1.5, 1.0))
+        machine.add_passage_targets(passage(now, index=2))
+        update(machine, now)
+        self.assertEqual(machine.state, States.GATE_CROSS)
+
+        now += 0.1
+        common_inputs(machine, now, pose=(12.3, -1.5, 1.0))
+        machine.add_passage_targets(passage(now, index=2))
+        update(machine, now)
+        self.assertEqual(machine.state, States.QR_INSPECT)
+
+        for _ in range(3):
+            now += 0.1
+            common_inputs(machine, now, pose=(13.0, 0.0, 1.2))
+            machine.add_recognitions(recognition(now, ["qr:doubao"]))
+            update(machine, now)
+        self.assertEqual(machine.state, States.PAD_SEARCH)
+        self.assertEqual(machine.qr_category, "doubao")
+
+        now += 0.1
+        common_inputs(machine, now, pose=(15.0, 2.0, 1.2))
+        machine.add_recognitions(recognition(now, ["pad:doubao"]))
+        update(machine, now)
+        self.assertEqual(machine.state, States.PAD_APPROACH)
+
+        now += 0.1
+        common_inputs(machine, now, pose=(15.0, 2.0, 1.2))
+        machine.add_recognitions(recognition(now, ["pad:doubao"]))
+        update(machine, now)
+        self.assertEqual(machine.state, States.LAND)
+
+        now += 0.1
+        common_inputs(machine, now, pose=(15.0, 2.0, 0.0))
+        update(machine, now)
+        now += 1.1
+        common_inputs(machine, now, pose=(15.0, 2.0, 0.0))
+        update(machine, now)
+        self.assertEqual(machine.state, States.DONE)
+        self.assertTrue(machine.service_success.get("land"))
+
+    def test_qr_requires_three_consecutive_cycles(self):
+        machine = focused_machine(States.QR_INSPECT)
+        sequence = (
+            (10.1, ["qr:doubao"]),
+            (10.2, ["qr:doubao"]),
+            (10.3, []),
+            (10.4, ["qr:doubao"]),
+            (10.5, ["qr:qianwen"]),
+            (10.6, ["qr:doubao"]),
+            (10.7, ["qr:doubao"]),
+        )
+        for stamp, labels in sequence:
+            common_inputs(machine, stamp, pose=(13.0, 0.0, 1.2))
+            machine.add_recognitions(recognition(stamp, labels))
+            update(machine, stamp)
+            self.assertEqual(machine.state, States.QR_INSPECT)
+        common_inputs(machine, 10.8, pose=(13.0, 0.0, 1.2))
+        machine.add_recognitions(recognition(10.8, ["qr:doubao"]))
+        update(machine, 10.8)
+        self.assertEqual(machine.state, States.PAD_SEARCH)
+        self.assertEqual(machine.qr_category, "doubao")
+
+    def test_qr_duplicate_stamp_is_not_an_extra_cycle(self):
+        machine = focused_machine(States.QR_INSPECT)
+        for stamp in (10.1, 10.2, 10.3):
+            common_inputs(machine, stamp, pose=(13.0, 0.0, 1.2))
+            machine.add_recognitions(recognition(10.1, ["qr:doubao"]))
+            update(machine, stamp)
+        self.assertEqual(machine.state, States.QR_INSPECT)
+        self.assertEqual(machine.qr_count, 1)
+
+    def test_recognition_stop_and_safe_hold_recovery(self):
+        machine = focused_machine(States.QR_INSPECT)
+        common_inputs(machine, 10.1, pose=(13.0, 0.0, 1.2))
+        machine.add_recognitions(recognition(10.1, []))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.QR_INSPECT)
+
+        common_inputs(machine, 10.8, pose=(13.0, 0.0, 1.2))
+        update(machine, 10.8)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+        self.assertEqual(machine.resume_state, States.QR_INSPECT)
+
+        common_inputs(machine, 11.0, pose=(13.0, 0.0, 1.2))
+        machine.add_recognitions(recognition(11.0, []))
+        update(machine, 11.0)
+        self.assertEqual(machine.state, States.QR_INSPECT)
+
+    def test_invalid_recognition_enters_safe_hold(self):
+        machine = focused_machine(States.QR_INSPECT)
+        common_inputs(machine, 10.1, pose=(13.0, 0.0, 1.2))
+        machine.add_recognitions(recognition(10.1, ["qr:unknown"]))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+
+    def test_pad_search_accepts_only_matching_category(self):
+        machine = focused_machine(States.PAD_SEARCH)
+        common_inputs(machine, 10.1, pose=(15.0, 2.0, 1.2))
+        machine.add_recognitions(recognition(10.1, ["pad:qianwen"]))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.PAD_SEARCH)
+
+        common_inputs(machine, 10.2, pose=(15.0, 2.0, 1.2))
+        machine.add_recognitions(recognition(10.2, ["pad:doubao"]))
+        update(machine, 10.2)
+        self.assertEqual(machine.state, States.PAD_APPROACH)
+        self.assertEqual(machine.goal, Goal(15.0, 2.0, 1.2))
+
+    def test_pad_search_empty_results_continue_to_next_candidate(self):
+        machine = focused_machine(States.PAD_SEARCH)
+        common_inputs(machine, 10.1, pose=(15.0, 2.0, 1.2))
+        machine.add_recognitions(recognition(10.1, []))
+        update(machine, 10.1)
+        common_inputs(machine, 11.2, pose=(15.0, 2.0, 1.2))
+        machine.add_recognitions(recognition(11.2, []))
+        update(machine, 11.2)
+        self.assertEqual(machine.state, States.PAD_SEARCH)
+        self.assertEqual(machine.goal, Goal(15.0, 0.0, 1.2))
+
+    def test_land_requires_fresh_matching_current_recognition(self):
+        machine = focused_machine(States.PAD_APPROACH)
+        common_inputs(machine, 10.1, pose=(15.0, 2.0, 1.2))
+        machine.add_recognitions(recognition(10.1, ["pad:pangu"]))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.PAD_APPROACH)
+
+        common_inputs(machine, 10.8, pose=(15.0, 2.0, 1.2))
+        update(machine, 10.8)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+
+        machine = focused_machine(States.PAD_APPROACH)
+        common_inputs(machine, 10.1, pose=(15.0, 2.0, 1.2))
+        machine.add_recognitions(recognition(10.1, ["pad:doubao"]))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.LAND)
+
+    def test_gate_cross_stops_on_invisible_target_and_recovers_fresh(self):
+        machine = focused_machine(States.GATE_CROSS)
+        common_inputs(machine, 10.1, pose=(7.8, -2.5, 1.0))
+        machine.add_passage_targets(passage(10.1, visible=True))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.GATE_CROSS)
+        self.assertEqual(machine.goal.x, 9.4)
+
+        common_inputs(machine, 10.2, pose=(7.8, -2.5, 1.0))
+        machine.add_passage_targets(passage(10.2, visible=False))
+        update(machine, 10.2)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.0))
+
+        common_inputs(machine, 10.3, pose=(7.8, -2.5, 1.0))
+        machine.add_passage_targets(passage(10.3, visible=True))
+        update(machine, 10.3)
+        self.assertEqual(machine.state, States.GATE_CROSS)
+
+    def test_gate_cross_stops_on_target_timeout(self):
+        machine = focused_machine(States.GATE_CROSS)
+        common_inputs(machine, 10.1, pose=(7.8, -2.5, 1.0))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.GATE_CROSS)
+        common_inputs(machine, 10.8, pose=(7.8, -2.5, 1.0))
+        update(machine, 10.8)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+
+    def test_ring_cross_stops_on_invisible_target(self):
+        machine = focused_machine(States.RING_CROSS, passage_mode="ring")
+        common_inputs(machine, 10.1, pose=(8.0, -4.5, 1.2))
+        machine.add_passage_targets(passage(10.1, kind="ring", visible=True))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.RING_CROSS)
+        common_inputs(machine, 10.2, pose=(8.0, -4.5, 1.2))
+        machine.add_passage_targets(passage(10.2, kind="ring", visible=False))
+        update(machine, 10.2)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+        self.assertEqual(machine.resume_state, States.RING_CROSS)
+
+    def test_ring_cross_stops_on_target_timeout(self):
+        machine = focused_machine(States.RING_CROSS, passage_mode="ring")
+        common_inputs(machine, 10.1, pose=(8.0, -4.5, 1.2))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.RING_CROSS)
+        common_inputs(machine, 10.8, pose=(8.0, -4.5, 1.2))
+        update(machine, 10.8)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+        self.assertEqual(machine.resume_state, States.RING_CROSS)
+
+    def test_unrecovered_safe_hold_aborts_with_log(self):
+        machine = focused_machine(States.GATE_CROSS)
+        common_inputs(machine, 10.8, pose=(7.8, -2.5, 1.0))
+        update(machine, 10.8)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+        common_inputs(machine, 16.0, pose=(7.8, -2.5, 1.0))
+        update(machine, 16.0)
+        self.assertEqual(machine.state, States.ABORT)
+        self.assertTrue(any(
+            level == "fatal" and "MISSION ABORT" in text
+            for level, text in machine.drain_logs()
+        ))
+
+    def test_invalid_and_stopped_obstacles_enter_safe_hold(self):
+        machine = focused_machine(States.CROSS_OBSTACLES)
+        common_inputs(machine, 10.1)
+        machine.add_obstacles(obstacles(10.1, valid=False))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+
+        machine = focused_machine(States.CROSS_OBSTACLES)
+        common_inputs(machine, 10.7)
+        update(machine, 10.7)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+
+    def test_fcu_disconnect_and_map_jump_abort(self):
+        machine = focused_machine(States.CROSS_OBSTACLES)
+        common_inputs(machine, 10.1, connected=False)
+        machine.add_obstacles(obstacles(10.1))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.ABORT)
+        self.assertIn("FCU disconnected", machine.abort_reason)
+
+        machine = focused_machine(States.CROSS_OBSTACLES)
+        common_inputs(machine, 10.1, pose=(0.0, 0.0, 1.2))
+        machine.add_obstacles(obstacles(10.1))
+        update(machine, 10.1)
+        common_inputs(machine, 10.2, pose=(5.0, 0.0, 1.2))
+        machine.add_obstacles(obstacles(10.2))
+        update(machine, 10.2)
+        self.assertEqual(machine.state, States.ABORT)
+        self.assertIn("Map", machine.abort_reason)
+
+    def test_repeated_service_failure_aborts(self):
+        machine = focused_machine(States.TAKEOFF)
+        for stamp in (10.1, 11.2, 12.3):
+            common_inputs(machine, stamp, pose=(0.0, 0.0, 0.0), armed=False)
+            update(machine, stamp, service_success=False)
+        common_inputs(machine, 13.4, pose=(0.0, 0.0, 0.0), armed=False)
+        update(machine, 13.4, service_success=False)
+        self.assertEqual(machine.state, States.ABORT)
+        self.assertIn("service", machine.abort_reason)
+
+    def test_takeoff_safe_hold_waits_for_offboard_before_resume(self):
+        machine = focused_machine(States.TAKEOFF)
+        common_inputs(
+            machine, 10.1, pose=(0.0, 0.0, 0.0), armed=False, mode="MANUAL"
+        )
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+        common_inputs(
+            machine, 10.2, pose=(0.0, 0.0, 0.0), armed=False, mode="MANUAL"
+        )
+        update(machine, 10.2)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+        common_inputs(
+            machine, 10.3, pose=(0.0, 0.0, 0.0), armed=False, mode="OFFBOARD"
+        )
+        update(machine, 10.3)
+        self.assertEqual(machine.state, States.TAKEOFF)
+
+    def test_invalid_pose_does_not_use_wall_time(self):
+        machine = focused_machine(States.CROSS_OBSTACLES)
+        common_inputs(machine, 10.1)
+        machine.add_pose(PoseSample(
+            stamp=float("nan"), received=10.1, frame_id="map",
+            x=0.0, y=0.0, z=1.2,
+        ))
+        machine.add_obstacles(obstacles(10.1))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+
+    def test_pose_timeout_enters_safe_hold(self):
+        machine = focused_machine(States.CROSS_OBSTACLES)
+        common_inputs(machine, 10.1)
+        machine.add_obstacles(obstacles(10.1))
+        update(machine, 10.1)
+        machine.add_fcu_state(FlightStateSample(
+            received=10.7, connected=True, armed=True, mode="OFFBOARD"
+        ))
+        machine.add_setpoint(SetpointSample(stamp=10.7, received=10.7))
+        machine.add_obstacles(obstacles(10.7))
+        update(machine, 10.7)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+        self.assertEqual(machine.resume_state, States.CROSS_OBSTACLES)
+
+
+class RosBoundaryTest(unittest.TestCase):
+    def test_production_publishers_and_forbidden_interfaces(self):
+        path = PACKAGE_DIR / "scripts" / "mission_node.py"
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        publishers = []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if not isinstance(node.func, ast.Attribute) or node.func.attr != "Publisher":
+                continue
+            publishers.append(node)
+        self.assertEqual(len(publishers), 2)
+        self.assertEqual(
+            {node.args[0].value for node in publishers},
+            {"/mission/goal", "/mission/state"},
+        )
+        for node in publishers:
+            latch = [kw.value for kw in node.keywords if kw.arg == "latch"]
+            self.assertEqual(len(latch), 1)
+            self.assertIs(latch[0].value, True)
+        self.assertNotIn("/mavros/setpoint_raw/local", source)
+        self.assertNotIn("/mission/qr_text", source)
+        self.assertNotIn("/gazebo/model_states", source)
+        self.assertNotIn("time.time(", source)
+        self.assertNotIn("time.monotonic(", source)
+        self.assertIn("msg.pose.orientation.w = 1.0", source)
+
+    def test_goals_have_map_frame(self):
+        machine = focused_machine(States.QR_INSPECT)
+        self.assertEqual(machine.goal.frame_id, "map")
+        self.assertTrue(all(math.isfinite(value) for value in (
+            machine.goal.x, machine.goal.y, machine.goal.z
+        )))
+
+
+class MockNodeContractTest(unittest.TestCase):
+    def setUp(self):
+        self.path = PACKAGE_DIR / "scripts" / "mock_mission_input.py"
+        self.source = self.path.read_text(encoding="utf-8")
+        self.tree = ast.parse(self.source)
+
+    def test_mock_publishers_services_and_node_name(self):
+        publishers = set()
+        services = set()
+        node_names = []
+        for node in ast.walk(self.tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            if node.func.attr == "Publisher" and node.args:
+                publishers.add(node.args[0].value)
+            if node.func.attr == "Service" and node.args:
+                services.add(node.args[0].value)
+            if node.func.attr == "init_node" and node.args:
+                node_names.append(node.args[0].value)
+        self.assertEqual(publishers, {
+            "/mavros/state",
+            "/mavros/local_position/pose",
+            "/mavros/setpoint_raw/target_local",
+            "/vision/recognitions",
+            "/vision/passage_targets",
+            "/pointcloud/obstacles",
+        })
+        self.assertEqual(services, {
+            "/mavros/set_mode", "/mavros/cmd/arming", "/mavros/cmd/land",
+        })
+        self.assertEqual(node_names, ["mock_mission_input"])
+
+    def test_mock_scenarios_install_and_forbidden_topics(self):
+        scenarios = None
+        for node in self.tree.body:
+            if isinstance(node, ast.Assign) and any(
+                    isinstance(target, ast.Name) and target.id == "SCENARIOS"
+                    for target in node.targets):
+                scenarios = ast.literal_eval(node.value)
+        self.assertEqual(scenarios, ("normal", "empty", "stalled", "invalid"))
+        self.assertIn("PassageTarget.KIND_GATE", self.source)
+        self.assertNotIn('"/mavros/setpoint_raw/local"', self.source)
+        self.assertNotIn("/mission/qr_text", self.source)
+        self.assertNotIn("/gazebo/model_states", self.source)
+
+        cmake = (PACKAGE_DIR / "CMakeLists.txt").read_text(encoding="utf-8")
+        for script in (
+                "scripts/mission_node.py",
+                "scripts/mission_state_machine.py",
+                "scripts/mock_mission_input.py"):
+            self.assertIn(script, cmake)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
