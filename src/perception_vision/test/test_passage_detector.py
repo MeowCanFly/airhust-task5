@@ -8,7 +8,7 @@ import numpy as np
 TEST_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(TEST_DIR.parent / "scripts"))
 
-from detectors.passage import PassageDetection, PassageDetector, visible_mean
+from detectors.passage import PassageDetector, visible_mean
 from qr_geometry import OPTICAL_TO_CAMERA, rpy_to_matrix
 
 
@@ -49,39 +49,54 @@ class PassageDetectorTest(unittest.TestCase):
         self.assertAlmostEqual(z, 1.0)
 
     def test_middle_gate_uses_distinct_approach_images_and_current_corners(self):
+        for index, gate_x in ((1, 9.02), (2, 11.50)):
+            with self.subTest(index=index):
+                self.check_middle_gate_nearby(index, gate_x)
+
+    def check_middle_gate_nearby(self, index, gate_x):
         detector = PassageDetector()
         matrix = np.array([[385.36, 0.0, 320.5], [0.0, 385.36, 240.5], [0.0, 0.0, 1.0]])
-        rotation = rpy_to_matrix([0.0, np.pi / 2, 0.0]) @ OPTICAL_TO_CAMERA
-        position = np.array([11.35, 2.52, 1.20])
-        approach = np.array([10.65, 2.52, 2.00])
-        gate = PassageDetection("gate", 2, (11.48, 2.5, 1.0), 0.75)
+        rpy = [0.0, np.pi / 2, 0.0]
+        rotation = rpy_to_matrix(rpy) @ OPTICAL_TO_CAMERA
+        position = np.array([gate_x - 0.15, 2.52, 1.20])
+        approach = np.array([gate_x - 0.85, 2.52, 2.00])
+        estimate_x = gate_x - 0.02
 
         # Draw opposite wall ends with both physical corners inside the image.
         gray = np.full((480, 640), 255, dtype=np.uint8)
         for sign, border in ((1, 0), (-1, 639)):
-            points = np.array([[11.4, 2.5 + sign * 0.5, 0.0], [11.6, 2.5 + sign * 0.5, 0.0]])
+            points = np.array([[gate_x - 0.1, 2.5 + sign * 0.5, 0.0],
+                               [gate_x + 0.1, 2.5 + sign * 0.5, 0.0]])
             projected = (points - position) @ rotation @ matrix.T
             corners = np.rint(projected[:, :2] / projected[:, 2:]).astype(np.int32)
             outer = [(border, corners[1, 1]), (border, corners[0, 1] - 38)]
             cv2.fillConvexPoly(gray, np.vstack([corners, outer]).astype(np.int32), 95)
 
-        def detect(current, stamp, image=gray, camera=position):
-            return detector._detect_second_gate_nearby(current, stamp, image, matrix, camera, rotation, None)
+        def detect(current_x, stamp, image=gray, camera=position):
+            def score(centers, *_):
+                return 0.75 * (np.isclose(centers[:, 0], current_x) & np.isclose(centers[:, 1], 2.5))
 
-        detect(gate, 1.0, camera=approach)
-        detect(gate, 1.0, camera=approach)
-        self.assertIsNone(detect(None, 2.0))
-        detect(gate, 3.0, camera=approach)
-        found = detect(None, 11.0)
+            detector.gate_scores = score
+            frame = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+            detections = detector.detect(frame, matrix, camera, [0, 0, 0, 1],
+                                         [0, 0, 0], rpy, image_stamp=stamp)
+            return next((d for d in detections if d.kind == "gate" and d.index == index), None)
+
+        detect(estimate_x, 1.0, camera=approach)
+        detect(estimate_x, 1.0, camera=approach)
+        self.assertIsNone(detect(np.nan, 2.0))
+        detect(estimate_x, 3.0, camera=approach)
+        competing_x = estimate_x - 0.22 if index == 1 else np.nan
+        found = detect(competing_x, 11.0)
         self.assertIsNotNone(found)
-        np.testing.assert_allclose(found.center, [11.5, 2.5, 1.0], atol=0.01)
+        np.testing.assert_allclose(found.center, [gate_x, 2.5, 1.0], atol=0.01)
         self.assertGreaterEqual(found.confidence, 0.52)
 
         black = np.zeros_like(gray)
         half = gray.copy()
         half[:, :320] = 0
-        self.assertIsNone(detect(None, 11.2, black))
-        self.assertIsNone(detect(None, 11.4, half))
-        self.assertIsNone(detect(None, 14.0))
-        self.assertIsNone(detect(None, 0.0))
-        self.assertIsNone(detect(None, 11.0))
+        self.assertIsNone(detect(competing_x, 11.2, black))
+        self.assertIsNone(detect(np.nan, 11.4, half))
+        self.assertIsNone(detect(np.nan, 14.0))
+        self.assertIsNone(detect(np.nan, 0.0))
+        self.assertIsNone(detect(np.nan, 11.0))
