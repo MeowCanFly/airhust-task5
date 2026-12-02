@@ -62,15 +62,19 @@ class PassageDetectorTest(unittest.TestCase):
         approach = np.array([gate_x - 0.85, 2.52, 2.00])
         estimate_x = gate_x - 0.02
 
-        # Draw opposite wall ends with both physical corners inside the image.
-        gray = np.full((480, 640), 255, dtype=np.uint8)
-        for sign, border in ((1, 0), (-1, 639)):
-            points = np.array([[gate_x - 0.1, 2.5 + sign * 0.5, 0.0],
-                               [gate_x + 0.1, 2.5 + sign * 0.5, 0.0]])
-            projected = (points - position) @ rotation @ matrix.T
-            corners = np.rint(projected[:, :2] / projected[:, 2:]).astype(np.int32)
-            outer = [(border, corners[1, 1]), (border, corners[0, 1] - 38)]
-            cv2.fillConvexPoly(gray, np.vstack([corners, outer]).astype(np.int32), 95)
+        def wall_image(camera):
+            # Draw opposite wall ends with both physical corners inside the image.
+            image = np.full((480, 640), 255, dtype=np.uint8)
+            for sign, border in ((1, 0), (-1, 639)):
+                points = np.array([[gate_x - 0.1, 2.5 + sign * 0.5, 0.0],
+                                   [gate_x + 0.1, 2.5 + sign * 0.5, 0.0]])
+                projected = (points - camera) @ rotation @ matrix.T
+                corners = np.rint(projected[:, :2] / projected[:, 2:]).astype(np.int32)
+                outer = [(border, corners[1, 1]), (border, corners[0, 1] - 38)]
+                cv2.fillConvexPoly(image, np.vstack([corners, outer]).astype(np.int32), 95)
+            return image
+
+        gray = wall_image(position)
 
         def detect(current_x, stamp, image=gray, camera=position):
             def score(centers, *_):
@@ -97,6 +101,17 @@ class PassageDetectorTest(unittest.TestCase):
         half[:, :320] = 0
         self.assertIsNone(detect(competing_x, 11.2, black))
         self.assertIsNone(detect(np.nan, 11.4, half))
-        self.assertIsNone(detect(np.nan, 14.0))
+
+        departure = position + [0.53, 0.0, 0.0]
+        after = detect(np.nan, 13.4, wall_image(departure), departure)
+        if index == 2:
+            self.assertIsNotNone(after)
+            np.testing.assert_allclose(after.center, [gate_x, 2.5, 1.0], atol=0.01)
+        else:
+            self.assertIsNone(after)
+        self.assertIsNone(detect(np.nan, 13.6, black, departure))
+        far = departure + [0.16, 0.0, 0.0]
+        self.assertIsNone(detect(np.nan, 13.8, wall_image(far), far))
+        self.assertIsNone(detect(np.nan, 26.0))
         self.assertIsNone(detect(np.nan, 0.0))
         self.assertIsNone(detect(np.nan, 11.0))

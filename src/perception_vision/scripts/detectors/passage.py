@@ -128,10 +128,10 @@ class PassageDetector:
                                                    float(scores[best])))
         return detections
 
-    @staticmethod
-    def _near_gate_anchor(history, stamp, position, range_x):
-        # Require two distinct approach images. Their estimates only constrain
+    def _near_gate_anchor(self, index, stamp, position):
+        # Start with two distinct approach images. Their estimates only constrain
         # the search region and cannot produce a detection by themselves.
+        history = self.gate_approach_observations[index - 1]
         recent = [(x, y) for seen, x, y in history if 0 < stamp - seen <= 12.0]
         if len(recent) < 2:
             return None
@@ -140,7 +140,12 @@ class PassageDetector:
         if np.any(lanes != lane) or np.ptp(xs) > 0.08:
             return None
         reference_x = float(np.median(xs))
-        if abs(position[0] - reference_x) > range_x or abs(position[1] - lane) > 0.35:
+        approach_range = 0.28 if index == 1 else 0.23
+        # Both inner wall ends can still be fitted from behind the second
+        # middle opening when the two long ground edges no longer match.
+        departure_range = 0.50 if index == 2 and lane == self.offset[1] - 1.5 else approach_range
+        dx = position[0] - reference_x
+        if not -approach_range <= dx <= departure_range or abs(position[1] - lane) > 0.35:
             return None
         return reference_x, lane
 
@@ -149,8 +154,7 @@ class PassageDetector:
         history = self.gate_approach_observations[index - 1]
         # The first gate's plane is random. Use the approach estimate to reject
         # longitudinal jumps when only a wall end remains in view.
-        range_x = 0.28 if index == 1 else 0.23
-        anchor = self._near_gate_anchor(history, stamp, position, range_x)
+        anchor = self._near_gate_anchor(index, stamp, position)
         if gate is not None:
             x, y, _ = gate.center
             if index == 2 or anchor is None or (abs(x - anchor[0]) <= 0.10 and y == anchor[1]):
@@ -172,6 +176,9 @@ class PassageDetector:
         fit_radius = 0.13 if index == 1 else 0.10
         if abs(x - reference_x) > fit_radius or abs(y - lane) > 0.10:
             return None
+        if index == 2 and stamp != previous_stamp:
+            # A new fit confirms the same opening without moving the reference.
+            history.append((stamp, reference_x, lane))
         center = (float(x), float(y), self.gate_center_height + self.offset[2])
         return PassageDetection("gate", index, center, score)
 
