@@ -451,6 +451,45 @@ class TestIssue13YawAndHoverAnchor(unittest.TestCase):
         tick()
         self.assertAlmostEqual(last_sp().yaw, 0.0, places=6)
 
+    def test_precise_yaw_survives_goal_updates_until_state_changes(self):
+        make_node()
+        feed_state("GATE_ALIGN")
+        feed_pose(7.0, 2.0, 1.2, yaw=0.2)
+        feed_goal(10.0, 2.0, 1.2)
+        tick()
+        self.assertAlmostEqual(last_sp().yaw, 0.2, places=6)
+
+        # New vision estimates adjust position while still aligning to this gate.
+        for target_y, measured_yaw in ((2.1, 0.5), (2.2, 0.8)):
+            with self.subTest(target_y=target_y):
+                feed_pose(7.0, 2.0, 1.2, yaw=measured_yaw)
+                feed_goal(10.0, target_y, 1.2)
+                tick()
+                self.assertAlmostEqual(last_sp().yaw, 0.2, places=6)
+                self.assertGreater(last_sp().velocity.y, 0.0)
+
+        feed_state("GATE_CROSS")
+        feed_goal(11.0, 2.2, 1.2)
+        tick()
+        self.assertAlmostEqual(last_sp().yaw, 0.8, places=6)
+
+    def test_precise_yaw_survives_arrival_hold(self):
+        make_node()
+        feed_state("GATE_ALIGN")
+        feed_pose(7.0, 2.0, 1.2, yaw=0.2)
+        feed_goal(9.0, 2.0, 1.2)
+        tick()
+        self.assertAlmostEqual(last_sp().yaw, 0.2, places=6)
+
+        feed_pose(9.0, 2.0, 1.2, yaw=0.8)
+        tick()
+        self.assertAlmostEqual(last_sp().yaw, 0.2, places=6)
+        self.assertEqual(last_sp().velocity.x, 0.0)
+
+        feed_state("SAFE_HOLD")
+        tick()
+        self.assertAlmostEqual(last_sp().yaw, 0.8, places=6)
+
     def test_nav_far_goal_uses_bearing(self):
         node = make_node()
         feed_pose(0.0, 0.0, 1.2, yaw=0.0)
