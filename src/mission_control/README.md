@@ -58,8 +58,8 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
 | `update_rate_hz` (20.0) | 状态检查频率；不发布底层控制指令 |
 | `setpoint_max_gap` / `setpoint_timeout` (0.5 / 0.5 s) | 判断 20 Hz 以上的 setpoint 反馈是否连续/存活 |
 | `fcu_state_timeout` (1.0 s) | 避免依据陈旧的 FCU 连接和模式状态继续动作 |
-| `fcu_action_timeout` (5.0 s) | OFFBOARD 或解锁请求未被状态反馈确认时终止 |
-| `service_retry_interval` / `service_max_failures` (1.0 s / 3) | 限制服务重试频率，连续失败转入 ABORT |
+| `fcu_action_timeout` (5.0 s，bringup 为 12.0 s) | OFFBOARD 或解锁请求未被状态反馈确认时终止；bringup 覆盖值覆盖 PX4 SITL 启动期 |
+| `service_retry_interval` / `service_max_failures` (1.0 s / 3，bringup 最大失败数为 10) | 限制服务重试频率，连续失败转入 ABORT；bringup 允许 PX4 完成 home/EKF 初始化 |
 | `position_xy_tolerance` / `position_z_tolerance` (0.25 / 0.15 m) | 起飞、悬停、对齐和接近共用的初始工程容差 |
 | `passage_align_distance` / `passage_cross_distance` (0.8 / 0.8 m) | 对齐距离落在视觉已采样的门前 0.5–1.0 m 区间；穿越距离待闭环调参 |
 | `pad_search_dwell` (1.0 s) | 每个候选点至少等待若干个 5 Hz 识别周期 |

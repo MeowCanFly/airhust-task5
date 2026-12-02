@@ -5,6 +5,8 @@
     <arg name="interactive" default="false"/>
     <arg name="enable_vision" default="true"/>
     <arg name="passage_mode" default="gate"/>
+    <arg name="fcu_action_timeout" default="12.0"/>
+    <arg name="service_max_failures" default="10"/>
 
     <include file="$(find airhust_complete_mission)/launch/mission.launch">
         <arg name="seed" value="$(arg seed)"/>
@@ -19,5 +21,7 @@
     <node pkg="mission_control" type="mission_node.py" name="mission_control" output="screen">
         <param name="passage_mode" value="$(arg passage_mode)"/>
         <param name="return_corridor_enabled" value="false"/>
+        <param name="fcu_action_timeout" value="$(arg fcu_action_timeout)"/>
+        <param name="service_max_failures" value="$(arg service_max_failures)"/>
     </node>
 </launch>
