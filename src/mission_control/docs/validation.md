@@ -14,18 +14,34 @@ SAFE_HOLD 恢复、FCU 断连、map 跳变、服务连续失败、16 状态集�
 新增静态检查覆盖 mock 节点名、6 个输入 topic、3 个 MAVROS 服务、4 个场景、
 PassageTarget 常量、禁用接口和三个脚本的 catkin 安装清单。
 
-当前 Windows 环境没有 ROS/Gazebo，未执行 `catkin_make`、rostest 或完整仿真。
-下述 ROS mock 场景同样**未执行**，这里只提供可复现命令和当前代码的预期结果。
-下表是待执行的 VM 验收记录，不是已通过结论。
+当前 Windows 环境没有 ROS/Gazebo，Agent 未执行 `catkin_make`、rostest 或完整仿真。
+2026-12-02 的 ROS mock 结果由用户在 Linux VM 执行并回报日志，完整 Gazebo 仿真仍未执行。
 
-## ROS mock 四场景（待测）
+## ROS mock 四场景
+
+### VM 实测记录
+
+| 场景 | 结果 | 用户回报的 VM 日志摘要 |
+| --- | --- | --- |
+| normal | 通过 | 两次 GATE_ALIGN/GATE_CROSS，QR 连续三帧，PAD_APPROACH -> LAND -> DONE |
+| empty | 通过 | GATE_ALIGN -> SAFE_HOLD（gate/1 未跟踪）-> ABORT |
+| stalled：recognitions | 通过 | QR_INSPECT -> SAFE_HOLD（Recognition input timed out）-> ABORT |
+| stalled：pose | 通过 | TAKEOFF -> SAFE_HOLD（Map pose invalid or timed out）-> ABORT |
+| invalid：all | 通过 | CROSS_OBSTACLES -> SAFE_HOLD（Obstacle input invalid）-> ABORT |
+| invalid：passage | 通过 | GATE_ALIGN -> SAFE_HOLD（gate/1 不可见）-> ABORT |
+| invalid：recognition | 修复后待复测 | 首次发现 mock 在 SAFE_HOLD 改发空数组，导致 QR_INSPECT/SAFE_HOLD 振荡；已修复 mock，状态机逻辑未改 |
+
+以上记录不代表真实飞控或 Gazebo 动力学验收通过。非法识别修复后必须复测，预期只进入一次
+SAFE_HOLD，持续失效后 ABORT，不得再出现自动恢复到 QR_INSPECT 的循环。
+
+### 复现命令
 
 先在仓库根目录执行 `catkin_make`，再确认 devel 中三个入口均已生成且可执行：
 
 ```bash
-test -x ~/airhust_ws/devel/lib/mission_control/mission_node.py
-test -x ~/airhust_ws/devel/lib/mission_control/mission_state_machine.py
-test -x ~/airhust_ws/devel/lib/mission_control/mock_mission_input.py
+test -x ~/airhust-task5/devel/lib/mission_control/mission_node.py
+test -x ~/airhust-task5/devel/lib/mission_control/mission_state_machine.py
+test -x ~/airhust-task5/devel/lib/mission_control/mock_mission_input.py
 ```
 
 每个场景都要重新启动 mock 和 mission_node，
@@ -40,7 +56,7 @@ roscore
 终端 2（以 normal 为例；其他场景只替换 rosparam 的 scenario 值）：
 
 ```bash
-source ~/airhust_ws/devel/setup.bash
+source ~/airhust-task5/devel/setup.bash
 rosparam set /mock_mission_input/scenario normal
 rosrun mission_control mock_mission_input.py
 ```
@@ -48,14 +64,14 @@ rosrun mission_control mock_mission_input.py
 终端 3：
 
 ```bash
-source ~/airhust_ws/devel/setup.bash
+source ~/airhust-task5/devel/setup.bash
 rosrun mission_control mission_node.py
 ```
 
 终端 4（逐条执行；echo 命令会持续占用终端）：
 
 ```bash
-source ~/airhust_ws/devel/setup.bash
+source ~/airhust-task5/devel/setup.bash
 rostopic echo /mission/state
 rostopic echo /mission/goal
 rostopic hz /mission/state
