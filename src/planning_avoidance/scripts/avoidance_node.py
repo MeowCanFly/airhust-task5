@@ -184,6 +184,16 @@ class AvoidanceNode(object):
             s.strip() for s in str(rospy.get_param(
                 "~low_speed_states", "GATE_CROSS,RING_CROSS")).split(",")
             if s.strip())
+        # 精确穿越阶段偏航冻结（#13）：这些状态下不追"当前位→目标"方位角，
+        # 而是保持进入该状态时的航向，避免转机头把下视相机视野转掉导致门/环失锁。
+        self._precise_yaw_states = frozenset(
+            s.strip() for s in str(rospy.get_param(
+                "~precise_yaw_states",
+                "GATE_ALIGN,GATE_CROSS,RING_ALIGN,RING_CROSS")).split(",")
+            if s.strip())
+        # 导航中距目标水平距离小于该值时冻结偏航为当前航向：
+        # 近目标时方位角对小位移极敏感（会摆出 +145° 这类大角度），不再追。
+        self._yaw_freeze_dist = float(rospy.get_param("~yaw_freeze_dist", 0.6))
         # 输出统一 map(ENU)：MAVROS local_cb 对非 BODY 帧一律做 ENU→NED
         # （mavros 1.20.1 setpoint_raw.cpp L181-189），本节点不得预转换，
         # 否则双重转换导致横轴/高度错误（PR #36 评审结论，不提供 ned 选项）。
@@ -209,6 +219,9 @@ class AvoidanceNode(object):
         self._last_tick = None
         self._stream_since = None
         self._hover_reason = None
+        self._frozen_yaw = None      # 精确阶段进入时冻结的航向
+        self._hover_anchor = None    # 悬停锚点 (x,y,z)，进入保持时冻结
+        self._hover_anchor_yaw = 0.0
 
         self._pub = rospy.Publisher(self._setpoint_topic, PositionTarget,
                                     queue_size=1)
@@ -262,6 +275,8 @@ class AvoidanceNode(object):
         self._goal = (goal.x, goal.y, goal.z)
         self._ctrl.reset()
         self._hover_reason = None
+        self._hover_anchor = None
+        self._frozen_yaw = None
         rospy.loginfo("收到新目标 (%.2f, %.2f, %.2f)", goal.x, goal.y, goal.z)
 
     def _on_state(self, msg):
@@ -270,6 +285,8 @@ class AvoidanceNode(object):
             rospy.loginfo("任务状态: %s -> %s", self._mission_state, state)
             self._ctrl.reset()
             self._hover_reason = None
+            self._hover_anchor = None
+            self._frozen_yaw = None
             if state not in KNOWN_STATES:
                 rospy.logwarn("未知任务状态 %s（契约 §4 未登记），保持位置", state)
         self._mission_state = state
@@ -339,11 +356,12 @@ class AvoidanceNode(object):
             return
 
         self._hover_reason = None
+        self._hover_anchor = None
         pos_sp = (pos[0] + cmd.vx * self._lead_time,
                   pos[1] + cmd.vy * self._lead_time,
                   pos[2] + cmd.vz * self._lead_time)
         pos_sp = self._clamp_setpoint(pos_sp)
-        yaw = math.atan2(self._goal[1] - pos[1], self._goal[0] - pos[0])
+        yaw = self._nav_yaw(pos, state)
         self._publish(pos_sp, (cmd.vx, cmd.vy, cmd.vz), yaw, now)
 
         rospy.loginfo_throttle(
@@ -386,13 +404,41 @@ class AvoidanceNode(object):
 
     # ------------------------------------------------------------------ 输出
 
+    def _nav_yaw(self, pos, state):
+        """导航偏航目标（#13 修复）。
+
+        - 精确穿越阶段（~precise_yaw_states）：冻结进入该状态时的航向，
+          不追方位角，避免转机头导致门/环失锁。
+        - 近目标（水平距离 < ~yaw_freeze_dist）：方位角对小位移极敏感，
+          保持当前航向，不再追。
+        - 其余：朝向目标方位（原行为）。
+        """
+        if state in self._precise_yaw_states:
+            if self._frozen_yaw is None:
+                self._frozen_yaw = self._yaw
+            return self._frozen_yaw
+        dx = self._goal[0] - pos[0]
+        dy = self._goal[1] - pos[1]
+        if math.hypot(dx, dy) < self._yaw_freeze_dist:
+            return self._yaw
+        return math.atan2(dy, dx)
+
     def _publish_hover(self, pos, now, reason):
-        """原地保持：位置=当前位姿、速度=0、yaw 保持，不做高度夹取。"""
+        """安全保持：锚定进入时刻保持的位置/航向，速度=0，不做高度夹取。
+
+        #13 修复：不再逐拍追随当前位姿（那会让 setpoint 跟着漂移、无拉回力）。
+        进入保持时冻结锚点，之后逐拍发同一 setpoint，位置闭环把漂移拉回锚点。
+        """
         self._ctrl.reset()
+        entering = self._hover_reason is None
         if reason != self._hover_reason:
             rospy.loginfo("进入安全悬停：%s", reason)
             self._hover_reason = reason
-        self._publish(pos, (0.0, 0.0, 0.0), self._yaw, now)
+        if entering or self._hover_anchor is None:
+            self._hover_anchor = pos
+            self._hover_anchor_yaw = self._yaw
+        self._publish(self._hover_anchor, (0.0, 0.0, 0.0),
+                      self._hover_anchor_yaw, now)
 
     def _publish(self, pos_sp, vel, yaw, now):
         sp = PositionTarget()
