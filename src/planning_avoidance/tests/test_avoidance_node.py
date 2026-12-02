@@ -414,5 +414,106 @@ class TestWallAndBoundsParams(unittest.TestCase):
         self.assertIsNone(node._bounds)
 
 
+class TestIssue13YawAndHoverAnchor(unittest.TestCase):
+    """#13：精确穿越阶段偏航冻结 + 悬停位置锚定。"""
+
+    def test_precise_state_yaw_frozen_not_bearing(self):
+        # GATE_CROSS：目标在 +y（方位角 +90°），但偏航应冻结为进入时航向 0
+        node = make_node()
+        feed_pose(0.0, 0.0, 1.2, yaw=0.0)
+        feed_state("GATE_CROSS")
+        feed_goal(0.0, 7.0, 1.2)
+        feed_obstacles()
+        tick()
+        sp = last_sp()
+        self.assertAlmostEqual(sp.yaw, 0.0, places=6)   # 不追 +90° 方位角
+        self.assertGreater(sp.velocity.y, 0.0)          # 仍朝目标平移
+
+    def test_precise_yaw_captures_entry_heading(self):
+        node = make_node()
+        feed_pose(0.0, 0.0, 1.2, yaw=0.5)
+        feed_state("GATE_ALIGN")
+        feed_goal(0.0, 7.0, 1.2)
+        feed_obstacles()
+        tick()
+        self.assertAlmostEqual(last_sp().yaw, 0.5, places=6)
+
+    def test_precise_yaw_stays_frozen_as_bearing_changes(self):
+        node = make_node()
+        feed_pose(0.0, 0.0, 1.2, yaw=0.0)
+        feed_state("GATE_CROSS")
+        feed_goal(0.0, 7.0, 1.2)
+        feed_obstacles()
+        tick()
+        # 位置移动使方位角变化，偏航仍冻结
+        feed_pose(0.5, 1.0, 1.2, yaw=0.0)
+        feed_obstacles()
+        tick()
+        self.assertAlmostEqual(last_sp().yaw, 0.0, places=6)
+
+    def test_nav_far_goal_uses_bearing(self):
+        node = make_node()
+        feed_pose(0.0, 0.0, 1.2, yaw=0.0)
+        feed_state("CROSS_OBSTACLES")
+        feed_goal(0.0, 7.0, 1.2)     # 远目标，方位角 +90°
+        feed_obstacles()
+        tick()
+        self.assertAlmostEqual(last_sp().yaw, math.pi / 2.0, places=6)
+
+    def test_nav_near_goal_yaw_frozen(self):
+        # 距目标 0.5 m（reach_tol 0.25 < 0.5 < yaw_freeze_dist 0.6）：
+        # 仍导航但偏航冻结为当前航向，不追方位角
+        node = make_node()
+        feed_pose(6.6, 0.3, 1.2, yaw=0.0)
+        feed_state("CROSS_OBSTACLES")
+        feed_goal(7.0, 0.0, 1.2)     # 方位角 atan2(-0.3, 0.4) ≈ -37°
+        feed_obstacles()
+        tick()
+        sp = last_sp()
+        self.assertGreater(math.hypot(sp.velocity.x, sp.velocity.y), 0.0)
+        self.assertAlmostEqual(sp.yaw, 0.0, places=6)
+
+    def test_hover_anchor_resists_drift(self):
+        node = make_node()
+        feed_pose(5.0, 2.0, 1.2)
+        feed_state("SAFE_HOLD")
+        feed_goal(7.0, 0.0, 1.2)
+        feed_obstacles()
+        tick()
+        self.assertAlmostEqual(last_sp().position.x, 5.0, places=6)
+        # 位姿漂移后，setpoint 仍锚定进入时刻位置（不追随）
+        feed_pose(5.4, 2.5, 1.2)
+        tick()
+        sp = last_sp()
+        self.assertAlmostEqual(sp.position.x, 5.0, places=6)
+        self.assertAlmostEqual(sp.position.y, 2.0, places=6)
+        self.assertEqual((sp.velocity.x, sp.velocity.y), (0.0, 0.0))
+
+    def test_hover_anchor_yaw_frozen(self):
+        node = make_node()
+        feed_pose(5.0, 2.0, 1.2, yaw=0.3)
+        feed_state("SAFE_HOLD")
+        feed_obstacles()
+        tick()
+        feed_pose(5.0, 2.0, 1.2, yaw=0.9)   # 航向漂移
+        tick()
+        self.assertAlmostEqual(last_sp().yaw, 0.3, places=6)
+
+    def test_anchor_cleared_on_new_goal(self):
+        node = make_node()
+        feed_pose(5.0, 2.0, 1.2)
+        feed_state("SAFE_HOLD")
+        feed_obstacles()
+        tick()
+        # 新目标 + 恢复导航 → 清除锚点并重新飞
+        feed_state("CROSS_OBSTACLES")
+        feed_goal(8.0, 2.0, 1.2)
+        feed_pose(5.0, 2.0, 1.2)
+        feed_obstacles()
+        tick()
+        self.assertGreater(last_sp().velocity.x, 0.0)
+        self.assertIsNone(node._hover_anchor)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
