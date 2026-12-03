@@ -276,7 +276,6 @@ class AvoidanceNode(object):
         self._ctrl.reset()
         self._hover_reason = None
         self._hover_anchor = None
-        self._frozen_yaw = None
         rospy.loginfo("收到新目标 (%.2f, %.2f, %.2f)", goal.x, goal.y, goal.z)
 
     def _on_state(self, msg):
@@ -350,7 +349,8 @@ class AvoidanceNode(object):
                               walls=self._walls, bounds=self._bounds,
                               speed_limit=speed_limit)
         if cmd.reached:
-            self._publish_hover(pos, now, "已到目标点")
+            hold_yaw = self._nav_yaw(pos, state) if state in self._precise_yaw_states else None
+            self._publish_hover(pos, now, "已到目标点", yaw_override=hold_yaw)
             rospy.loginfo_throttle(2.0, "到达目标点 (%.2f, %.2f, %.2f)",
                                    self._goal[0], self._goal[1], self._goal[2])
             return
@@ -423,7 +423,7 @@ class AvoidanceNode(object):
             return self._yaw
         return math.atan2(dy, dx)
 
-    def _publish_hover(self, pos, now, reason):
+    def _publish_hover(self, pos, now, reason, yaw_override=None):
         """安全保持：锚定进入时刻保持的位置/航向，速度=0，不做高度夹取。
 
         #13 修复：不再逐拍追随当前位姿（那会让 setpoint 跟着漂移、无拉回力）。
@@ -437,8 +437,8 @@ class AvoidanceNode(object):
         if entering or self._hover_anchor is None:
             self._hover_anchor = pos
             self._hover_anchor_yaw = self._yaw
-        self._publish(self._hover_anchor, (0.0, 0.0, 0.0),
-                      self._hover_anchor_yaw, now)
+        yaw = self._hover_anchor_yaw if yaw_override is None else yaw_override
+        self._publish(self._hover_anchor, (0.0, 0.0, 0.0), yaw, now)
 
     def _publish(self, pos_sp, vel, yaw, now):
         sp = PositionTarget()
