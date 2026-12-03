@@ -21,8 +21,10 @@ jobs:
         run: |
           # Use the Ubuntu mirror intended for Azure-hosted runners.
           sed -i -E 's#http://(archive|security)[.]ubuntu[.]com/ubuntu#https://azure.archive.ubuntu.com/ubuntu#g' /etc/apt/sources.list
-          # Apply the same download policy to APT calls made by rosdep.
+          # Apply the download policy to APT calls made by rosdep, and install
+          # only required packages in the headless CI container.
           cat > /etc/apt/apt.conf.d/99-ci-downloads <<'EOF'
+          APT::Install-Recommends "false";
           Acquire::Retries "5";
           Acquire::http::Timeout "20";
           Acquire::https::Timeout "20";
