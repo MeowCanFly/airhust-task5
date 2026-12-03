@@ -33,6 +33,32 @@ class PassageDetectorTest(unittest.TestCase):
                 expected[opening] = 1.0
                 np.testing.assert_allclose(scores, expected)
 
+    def test_first_side_gate_rejects_solid_wall_across_proposed_opening(self):
+        matrix = np.array([[385.36, 0, 320.5], [0, 385.36, 240.5], [0, 0, 1]])
+        rpy = [0.0, np.pi / 2, 0.0]
+        rotation = rpy_to_matrix(rpy) @ OPTICAL_TO_CAMERA
+        position = np.array([8.02, 2.5, 2.2])
+        # The wall occupies the high-y side. The visible edge spans the mirror
+        # opening and is displaced along x from the pose-projected template.
+        points = np.array([[8.72, 2.0, 0.0], [8.72, 4.0, 0.0]])
+        rays = (points - position) @ rotation @ matrix.T
+        pixels = np.rint(rays[:, :2] / rays[:, 2:3]).astype(int)
+        image = np.full((480, 640, 3), 120, dtype=np.uint8)
+        cv2.line(image, tuple(pixels[0]), tuple(pixels[1]), (230, 230, 230), 2)
+
+        for lane, visible in ((3.5, False), (1.5, True)):
+            with self.subTest(lane=lane):
+                detector = PassageDetector()
+
+                def score(centers, *_):
+                    return 0.80 * (np.isclose(centers[:, 0], 8.60) & np.isclose(centers[:, 1], lane))
+
+                with patch.object(detector, "gate_scores", side_effect=score):
+                    targets = detector.detect(image, matrix, position, [0, 0, 0, 1],
+                                              [0, 0, 0], rpy, image_stamp=10.0)
+                self.assertEqual(any(g.kind == "gate" and g.index == 1 for g in targets), visible)
+                self.assertEqual(len(detector.gate_approach_observations[0]), int(visible))
+
     def test_center_gate_on_sitl_approach_with_live_pose(self):
         frame = cv2.imread(str(TEST_DIR / "data/passage_gate2_sitl.png"))
         detections = PassageDetector().detect(
