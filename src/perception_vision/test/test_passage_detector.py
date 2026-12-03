@@ -9,7 +9,7 @@ import numpy as np
 TEST_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(TEST_DIR.parent / "scripts"))
 
-from detectors.passage import PassageDetector, visible_mean
+from detectors.passage import PassageDetection, PassageDetector, occlusion_masked_distance, visible_mean
 from qr_geometry import OPTICAL_TO_CAMERA, rpy_to_matrix
 
 
@@ -17,6 +17,16 @@ class PassageDetectorTest(unittest.TestCase):
     def test_partial_template_requires_enough_visible_samples(self):
         distances = np.array([[1.0, 4.0, np.inf], [1.0, np.inf, np.inf], [np.inf] * 3])
         np.testing.assert_allclose(visible_mean(distances > 3, distances, 2), [0.5, 0.0, 0.0])
+
+    def test_black_half_frame_cannot_supply_a_wall_edge_or_clear_gap(self):
+        frame = np.full((48, 64), 120, dtype=np.uint8)
+        frame[:, :32] = 0
+        frame[24:, 48:] = 230
+
+        distance = occlusion_masked_distance(frame)
+
+        self.assertTrue(np.isinf(distance[:, :35]).all())
+        self.assertLess(distance[24, 54], 2)
 
     def test_side_gate_silhouette_requires_wall_on_correct_side(self):
         detector = PassageDetector()
@@ -74,6 +84,28 @@ class PassageDetectorTest(unittest.TestCase):
         self.assertAlmostEqual(x, 11.5, delta=0.10)
         self.assertAlmostEqual(y, 2.5)
         self.assertAlmostEqual(z, 1.0)
+
+    def test_gate1_yaw_recovery_requires_two_recent_agreeing_images(self):
+        detector = PassageDetector()
+        frame = np.zeros((16, 16, 3), dtype=np.uint8)
+        intrinsics = [385, 0, 8, 0, 385, 8, 0, 0, 1]
+        recovered = PassageDetection("gate", 1, (8.58, 1.5, 1.0), 0.8)
+        other_side = PassageDetection("gate", 1, (8.58, 3.5, 1.0), 0.8)
+
+        def detect(stamp):
+            targets = detector.detect(frame, intrinsics, [7.8, 2.5, 2.2], [0, 0, 0, 1],
+                                      [0, 0, -0.1], [0, np.pi / 2, 0], image_stamp=stamp)
+            return next((g for g in targets if (g.kind, g.index) == ("gate", 1)), None)
+
+        with patch.object(detector, "_fit_gate1_approach", side_effect=[
+                recovered, recovered, other_side, other_side, None, recovered]):
+            self.assertIsNone(detect(10.0))
+            self.assertIsNone(detect(10.0))
+            self.assertIsNone(detect(10.6))
+            self.assertIsNone(detect(10.8))
+            self.assertEqual(detect(11.0), other_side)
+            self.assertIsNone(detect(11.2))
+            self.assertIsNone(detect(11.4))
 
     def test_gate2_approach_retry_requires_distinct_recent_images(self):
         detector = PassageDetector()
