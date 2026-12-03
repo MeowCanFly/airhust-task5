@@ -554,5 +554,73 @@ class TestIssue13YawAndHoverAnchor(unittest.TestCase):
         self.assertIsNone(node._hover_anchor)
 
 
+class TestIssue46InputRecovery(unittest.TestCase):
+    """#46：障碍输入中断后恢复有效，导航必须自动续航（不只是中断→悬停）。"""
+
+    def test_invalid_then_valid_recovers_navigation(self):
+        node = make_node()
+        prime(node, pillars=[(2.0, 0.0)], valid=False)
+        tick()
+        self.assertEqual(last_sp().velocity.x, 0.0)      # 中断→悬停
+        self.assertIsNotNone(node._hover_anchor)
+        # 障碍输入恢复有效（位姿保持新鲜）
+        feed_pose()
+        feed_obstacles([(2.0, 0.0)], valid=True)
+        tick()
+        sp = last_sp()
+        self.assertGreater(math.hypot(sp.velocity.x, sp.velocity.y), 0.0)  # 续航
+        self.assertIsNone(node._hover_anchor)            # 恢复导航清除锚点
+
+    def test_stale_then_fresh_recovers_navigation(self):
+        node = make_node()
+        prime(node, pillars=[(2.0, 0.0)])
+        tick()
+        self.assertGreater(last_sp().velocity.x, 0.0)    # 正常导航
+        ros_stubs.advance(0.8)                           # 障碍超时 >0.5 s
+        feed_pose()
+        feed_state()
+        tick()
+        self.assertEqual(last_sp().velocity.x, 0.0)      # 超时→悬停
+        feed_pose()
+        feed_state()
+        feed_obstacles([(2.0, 0.0)], valid=True)         # 新鲜障碍恢复
+        tick()
+        self.assertGreater(math.hypot(last_sp().velocity.x,
+                                      last_sp().velocity.y), 0.0)
+
+    def test_recovery_restores_repulsion(self):
+        # 恢复后斥力/绕行必须重新生效，而不是直直飞向柱子
+        node = make_node()
+        prime(node, pillars=[(0.6, 0.0)], valid=False)
+        tick()
+        self.assertEqual(last_sp().velocity.x, 0.0)
+        feed_pose()
+        feed_obstacles([(0.6, 0.0)], valid=True)
+        tick()
+        sp = last_sp()
+        free = make_node()
+        prime(free)
+        tick()
+        free_sp = last_sp()
+        self.assertLess(math.hypot(sp.velocity.x, sp.velocity.y),
+                        math.hypot(free_sp.velocity.x, free_sp.velocity.y) + 1e-9)
+
+    def test_stop_then_resume_recovers(self):
+        # 停发障碍（stop）→超时悬停；恢复发布有效障碍→续航
+        node = make_node()
+        prime(node, pillars=[(2.0, 0.0)])
+        tick()
+        ros_stubs.advance(0.8)                           # 期间无新障碍消息
+        feed_pose()
+        feed_state()
+        tick()
+        self.assertEqual(last_sp().velocity.x, 0.0)
+        feed_pose()
+        feed_obstacles([(2.0, 0.0)], valid=True)
+        tick()
+        self.assertGreater(math.hypot(last_sp().velocity.x,
+                                      last_sp().velocity.y), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -9,13 +9,14 @@
 逐项验证并打印 PASS/FAIL，全部通过退出码 0，任一失败退出码 1；
 结果同时写入日志文件（路径在输出末尾打印）。
 
-场景（对应 #11 要求的三种输入 + 契约安全行为）：
+场景（对应 #11 要求的三种输入 + 契约安全行为 + #46 中断/恢复）：
   1 valid_obstacles   valid=true + 柱子 → 持续流 ≥20 Hz 且产生侧向绕行
   2 valid_empty       valid=true + 空列表 → 照常飞向目标（契约：不是悬停）
   3 invalid_hover     valid=false → 立即安全悬停
   4 timeout_hover     CROSS_OBSTACLES 停发障碍 >0.5 s → 超时悬停
   5 safe_hold         /mission/state=SAFE_HOLD → 原地保持
   6 low_speed         GATE_CROSS → 水平速度 ≤ ~low_v_max
+  7 input_recovery    正常绕行 → valid=false 悬停 → 恢复 valid=true 重新绕行（#46）
 """
 
 import math
@@ -176,6 +177,43 @@ class SelfCheck(object):
         rospy.loginfo("[selfcheck] %s: %s (%s)", name,
                       "PASS" if ok else "FAIL", detail)
 
+    def scenario_input_recovery(self):
+        """#46：正常绕行 → valid=false 悬停 → 恢复 valid=true 重新绕行。
+
+        三段各采一段样本分别判定，验证中断后恢复有效输入时导航自动续航。
+        绕行段用 3.0 s 窗口（check_detour 按 3.0 s 核算频率）。
+        """
+        near_pillar = (2.0, 0.0, 1.2)
+        goal = (6.0, 0.0, 1.2)
+        self.state_name = "CROSS_OBSTACLES"
+        self.pose_xyz = near_pillar
+        self.set_goal(*goal)
+        self.pub_state.publish(String(data="CROSS_OBSTACLES"))
+
+        self.obs_mode = "normal"                 # 段1：正常绕行
+        rospy.sleep(0.2)
+        self.samples = []
+        rospy.sleep(3.0)
+        ok1, d1 = check_detour(self.samples)
+
+        self.obs_mode = "invalid"                # 段2：中断→悬停
+        rospy.sleep(0.2)
+        self.samples = []
+        rospy.sleep(2.0)
+        ok2, d2 = check_hover(self.samples, warmup=0.3)
+
+        self.obs_mode = "normal"                 # 段3：恢复→重新绕行
+        rospy.sleep(0.2)
+        self.samples = []
+        rospy.sleep(3.0)
+        ok3, d3 = check_detour(self.samples)
+
+        ok = ok1 and ok2 and ok3
+        detail = "detour[%s] hover[%s] recover[%s]" % (d1, d2, d3)
+        self.results.append(("input_recovery", ok, detail))
+        rospy.loginfo("[selfcheck] input_recovery: %s (%s)",
+                      "PASS" if ok else "FAIL", detail)
+
     def run(self):
         # 等避障节点出流（它需要先收到位姿）
         rospy.loginfo("[selfcheck] 等待 setpoint 流（最多 10 s）…")
@@ -204,6 +242,7 @@ class SelfCheck(object):
                       lambda s: check_hover(s, warmup=0.3))
         self.scenario("low_speed", "GATE_CROSS", "empty",
                       (0.0, 0.0, 1.2), goal, 3.0, check_low_speed)
+        self.scenario_input_recovery()
 
     def report(self):
         lines = []
