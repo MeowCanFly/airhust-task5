@@ -26,6 +26,7 @@ install(FILES scripts/qr_geometry.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 install(FILES
   scripts/detectors/__init__.py
+  scripts/detectors/middle_gate.py
   scripts/detectors/pad.py
   scripts/detectors/passage.py
   scripts/detectors/qr.py
