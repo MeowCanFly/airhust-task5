@@ -15,6 +15,7 @@ from .middle_gate import fit_middle_gate
 
 
 GATE_SCORE_MIN = 0.52
+GATE_MARGIN_MIN = 0.10
 GATE2_APPROACH_PITCH = rpy_to_matrix((0.0, radians(-1.30), 0.0))
 GATE_GAP_X, GATE_GAP_Y = np.meshgrid(
     np.linspace(-0.23, 0.23, 19), np.linspace(-0.34, 0.34, 29), indexing="ij"
@@ -57,6 +58,12 @@ def visible_mean(values, distance, minimum):
     count = visible.sum(axis=1)
     total = np.where(visible, values, 0.0).sum(axis=1)
     return np.divide(total, count, out=np.zeros_like(total, dtype=float), where=count >= minimum)
+
+
+def gate_score_margin(centers, scores, best):
+    competing = ((centers[:, 1] != centers[best, 1])
+                 | (abs(centers[:, 0] - centers[best, 0]) > 0.12))
+    return scores[best] - scores[competing].max()
 
 
 class PassageDetector:
@@ -120,13 +127,16 @@ class PassageDetector:
             centers_map = centers + self.offset
             scores = self.gate_scores(centers_map, camera_position, distances)
             best = int(np.argmax(scores))
+            margin = gate_score_margin(centers, scores, best)
             retry = False
             if index == 2 and image_stamp is not None:
                 distance_to_gate = self.gate2_reference_x - camera_position[0]
-                retry = scores[best] < GATE_SCORE_MIN and 0.95 <= distance_to_gate <= 1.85
-                if retry:
-                    # A small pitch error can shift the projected wall edges
-                    # out of the template at approach distance.
+                approaching = 0.95 <= distance_to_gate <= 1.85
+                retry = approaching and scores[best] < GATE_SCORE_MIN
+                # Pitch error can also give the front search boundary a high score.
+                at_front_limit = (approaching and centers[best, 0] == centers[0, 0]
+                                  and scores[best] >= GATE_SCORE_MIN and margin >= GATE_MARGIN_MIN)
+                if retry or at_front_limit:
                     shifted_base = map_from_base @ GATE2_APPROACH_PITCH
                     shifted_position = np.asarray(drone_position) + shifted_base @ camera_translation
                     shifted_rotation = shifted_base @ rpy_to_matrix(camera_rpy) @ OPTICAL_TO_CAMERA
@@ -134,15 +144,18 @@ class PassageDetector:
                     def shifted_projection(points):
                         return distances(points, position=shifted_position, rotation=shifted_rotation)
 
-                    scores = self.gate_scores(centers_map, shifted_position, shifted_projection)
-                    best = int(np.argmax(scores))
-                else:
+                    shifted_scores = self.gate_scores(centers_map, shifted_position, shifted_projection)
+                    shifted_best = int(np.argmax(shifted_scores))
+                    shifted_margin = gate_score_margin(centers, shifted_scores, shifted_best)
+                    same_lane = centers[shifted_best, 1] == centers[best, 1]
+                    interior = centers[0, 0] < centers[shifted_best, 0] < centers[-1, 0]
+                    if retry or (same_lane and interior and shifted_scores[shifted_best] >= GATE_SCORE_MIN
+                                 and shifted_margin >= GATE_MARGIN_MIN):
+                        scores, best, margin = shifted_scores, shifted_best, shifted_margin
+                if not retry:
                     self.gate2_approach_observation = None
-            # Reject competing door types or positions in the same x band.
-            competing = ((centers[:, 1] != centers[best, 1])
-                         | (abs(centers[:, 0] - centers[best, 0]) > 0.12))
             gate = None
-            if scores[best] >= GATE_SCORE_MIN and scores[best] - scores[competing].max() >= 0.10:
+            if scores[best] >= GATE_SCORE_MIN and margin >= GATE_MARGIN_MIN:
                 center = centers_map[best]
                 side_opening = center[1] != self.offset[1] - 1.5
                 if index != 1 or not side_opening or not self._gate_gap_has_wall(center, distances):
