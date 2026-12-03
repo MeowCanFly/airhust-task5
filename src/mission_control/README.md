@@ -1,0 +1,119 @@
+# mission_control
+
+第五关最小任务状态机。生产节点为 `scripts/mission_node.py`，纯状态逻辑位于
+`scripts/mission_state_machine.py`，接口严格遵循 `docs/interfaces.md`。
+`scripts/mock_mission_input.py` 仅是 ROS 测试输入与服务 mock，不是生产节点，
+不得与真实 MAVROS/感知发布者同时运行，也不会由生产 bringup 启动。
+第一次阅读代码请先按 `docs/state-machine-guide.md` 的顺序阅读，不必从所有参数开始。
+
+## 接口边界
+
+节点只发布：
+
+| Topic | 类型 | 规则 |
+| --- | --- | --- |
+| `/mission/goal` | `geometry_msgs/PoseStamped` | 新状态或目标变化时发布，`latch=true`，frame 为 `map`，不使用姿态时 `w=1` |
+| `/mission/state` | `std_msgs/String` | 状态变化立即发布，并以 1 Hz 重复，`latch=true` |
+
+节点订阅 `/mavros/local_position/pose`、`/mavros/state`、
+`/mavros/setpoint_raw/target_local`、`/pointcloud/obstacles`、
+`/vision/passage_targets` 和 `/vision/recognitions`。只调用
+`/mavros/set_mode`、`/mavros/cmd/arming`、`/mavros/cmd/land`。
+节点不发布 setpoint，不订阅 `/mission/qr_text` 或 Gazebo 真值，全部计时使用 ROS time。
+
+点云输入停止或 `valid=false` 时，本节点在 `CROSS_OBSTACLES` 进入 `SAFE_HOLD`；
+`planning_avoidance` 同时依据 `/mission/state` 执行安全悬停。`/mission/state`
+连续 2 秒失效后的保持动作由 `planning_avoidance` 负责。
+
+## 主线与异常
+
+默认流程：
+
+```text
+INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
+     -> GATE_ALIGN -> GATE_CROSS（两道门依次执行）
+     -> QR_INSPECT -> PAD_SEARCH -> PAD_APPROACH -> LAND -> DONE
+```
+
+- `INIT` 要求 FCU 已连接、map 位姿有效、setpoint 反馈连续至少 1 秒，再请求并确认 OFFBOARD。
+- 起飞/识别高度为 1.2 m；悬停计时只在位置误差处于容差内时累计。
+- 门使用固定 ID 1、2，只有当前门完成后才切换 ID。可选 `passage_mode:=ring`，环固定 ID 1。
+- 首门 `GATE_ALIGN` 在视觉流有效但尚未跟踪到门时，先前往首观测点
+  `(8.05, 2.50, 2.20)`。到达后仍必须取得新鲜 `visible=true` 的 gate/1，才允许继续
+  精确对齐。该点来自 #13 的三种门型定点验证，不是 Gazebo 真值订阅。
+- 首门观测接近只处理“目标缺失”；目标 `visible=false`、输入超时或无效输入仍直接进入
+  `SAFE_HOLD`，不得借观测接近继续穿越。到位后仍无目标时同样进入 `SAFE_HOLD`。
+- 对齐点位于目标 map `-x` 方向，穿越点位于目标 map `+x` 方向，与目标局部 `+x` 主线一致。
+- 门环不可见、输入超时或消息无效时撤下穿越目标并进入 `SAFE_HOLD`；恢复必须使用新的有效可见目标。
+- QR 必须在二维码上方以不同图像时间戳连续出现 3 个有效周期；空数组会中断连续计数，但属于正常输入。
+- `PAD_SEARCH` 依次访问三个候选点，只有 `pad:<QR类别>` 能进入 `PAD_APPROACH`。
+- 进入 `LAND` 前，最新识别周期必须再次包含类别匹配且未超时的图片。
+- `SAFE_HOLD` 恢复后回到原状态；FCU 断连、位置跳变、连续服务失败或持续不可恢复输入进入 `ABORT`。
+- `ABORT` 在 FCU 仍连接且已解锁时请求降落，否则记录无法执行降落的原因。`DONE` 只在着陆高度持续稳定后进入。
+- `RETURN_CORRIDOR` 仅保留状态名；`return_corridor_enabled=true` 会被明确拒绝，不会静默开启加分流程。
+
+## 参数
+
+契约默认值：`pose_timeout=0.5`、`obstacle_timeout=0.5`、`passage_timeout=0.6`、
+`recognition_timeout=0.6`、`setpoint_min_duration=1.0`、`hover_duration=3.0`。
+以下新增阈值全部是 `mission_control` 私参，需在 SITL 中调参并在验证记录中说明：
+
+| 参数（默认值） | 依据 / 用途 |
+| --- | --- |
+| `update_rate_hz` (20.0) | 状态检查频率；不发布底层控制指令 |
+| `setpoint_max_gap` / `setpoint_timeout` (0.5 / 0.5 s) | 判断 20 Hz 以上的 setpoint 反馈是否连续/存活 |
+| `fcu_state_timeout` (1.0 s) | 避免依据陈旧的 FCU 连接和模式状态继续动作 |
+| `fcu_action_timeout` (5.0 s，bringup 为 12.0 s) | OFFBOARD 或解锁请求未被状态反馈确认时终止；bringup 覆盖值覆盖 PX4 SITL 启动期 |
+| `service_retry_interval` / `service_max_failures` (1.0 s / 3，bringup 最大失败数为 10) | 限制服务重试频率，连续失败转入 ABORT；bringup 允许 PX4 完成 home/EKF 初始化 |
+| `position_xy_tolerance` / `position_z_tolerance` (0.25 / 0.15 m) | 起飞、悬停、对齐和接近共用的初始工程容差 |
+| `passage_align_distance` / `passage_cross_distance` (0.8 / 0.8 m) | 对齐距离落在视觉已采样的门前 0.5–1.0 m 区间；穿越距离待闭环调参 |
+| `gate1_observe_x/y/z` (8.05 / 2.50 / 2.20 m) | #13 验证的首门首观测点；只用于首门未跟踪时的接近，多 seed 仍需复验 |
+| `avoidance_max_z` (2.3 m) | bringup 覆盖避障既有 `max_z`，使 2.2 m 观测高度可达；不改变门中心穿越目标高度 |
+| `pad_search_dwell` (1.0 s) | 每个候选点至少等待若干个 5 Hz 识别周期 |
+| `land_ground_z` / `land_stable_duration` (0.15 m / 1.0 s) | 用 map 相对高度和持续时间确认接地 |
+| `land_timeout` (20.0 s) | 防止降落流程无限停留 |
+| `safe_hold_abort_timeout` (5.0 s) | 持续不可恢复输入最终进入 ABORT |
+| `max_position_jump` / `max_position_speed` (1.0 m / 5.0 m/s) | 检测 map 重置；容许距离取固定阈值与速度约束的较大值 |
+| `passage_mode` (`gate`) | `gate` 或 `ring`；默认穿门 |
+| `return_corridor_enabled` (`false`) | 第一版禁用，设为 true 会拒绝启动 |
+
+## 构建与测试
+
+```bash
+catkin_make
+catkin_make run_tests_mission_control
+catkin_test_results
+```
+
+无 ROS 的纯逻辑回归可直接运行：
+
+```bash
+python3 src/mission_control/test/test_state_machine.py
+```
+
+测试覆盖正常主线、空结果、输入停止、无效数据、QR 三周期、图片类别匹配、
+LAND 前时效复核、门环失锁、SAFE_HOLD 恢复、ABORT、服务失败、状态集合、
+两个 latch 发布口及禁止发布 setpoint 的静态边界。
+
+## 仿真接入
+
+```bash
+roslaunch mission_control bringup.launch seed:=42 gui:=false
+# 依次单独运行 seed 7、2026；不要并行启动多个 Gazebo。
+```
+
+`bringup.launch` 默认启动地图、视觉、点云、避障和任务状态机。点云通过包内
+`pointcloud.launch` 加载配置，避障通过 `avoidance.launch` 保持唯一 setpoint 发布链。
+完整飞行仍须在 VM 做实时验证，先运行 seed 42，通过后再扩展到其他 seed。
+
+实时 headless 验证前须确认 `/livox/lidar` 持续出帧。当前联调记录使用仓库外
+`~/livox_debug_models/livox_mid360` 覆盖并设置 `<always_on>true</always_on>`；
+若未出帧应先处理该环境前置条件，不能用 mock 数据替代实时验收。
+
+视觉已有结果表明接近门平面时可能失锁；在当前“不可见不得继续”的契约下，
+状态机会进入 `SAFE_HOLD`，持续失锁最终 `ABORT`。这是闭环联调的已知阻断风险，
+不得通过使用历史门位姿绕过。三 seed 记录见 `docs/validation.md`。
+
+当前契约没有规划健康或控制失败的专用反馈。本版只能通过 setpoint 反馈、FCU 模式/
+解锁状态和服务结果间接判断；若需要报告轨迹跟踪发散等内部失败，应另行发起接口评审。
+同理，map 原点没有世代号或重置事件，本版只能检测位置跳变，无法识别所有静默原点重置。
