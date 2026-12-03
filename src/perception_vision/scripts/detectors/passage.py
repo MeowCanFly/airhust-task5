@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from qr_geometry import OPTICAL_TO_CAMERA, quaternion_to_matrix, rpy_to_matrix
+from .ring_feet import fit_ring_feet
 
 from .middle_gate import fit_middle_gate
 
@@ -75,6 +76,8 @@ class PassageDetector:
         self.ring_centers = np.array([(x, y, 1.2)
                                       for x in np.linspace(-1.15, 1.65, 71)
                                       for y in np.linspace(-5.45, -3.55, 51)])
+        xy = self.ring_centers[:, :2] + self.offset[:2]
+        self.ring_bounds = np.array([xy.min(axis=0), xy.max(axis=0)])
 
     def detect(self, frame, camera_matrix, drone_position, drone_quaternion,
                camera_translation, camera_rpy, *, image_stamp=None):
@@ -155,6 +158,14 @@ class PassageDetector:
             if scores[best] >= 0.38 and scores[best] - scores[far].max() >= 0.10:
                 detections.append(PassageDetection("ring", 1, tuple(centers_map[best]),
                                                    float(scores[best])))
+            else:
+                feet = fit_ring_feet(gray, matrix, camera_position, map_from_optical,
+                                     self.offset[2], self.ring_bounds)
+                if feet is not None:
+                    (x, y), confidence = feet
+                    height = self.ring_centers[0, 2] + self.offset[2]
+                    center = (float(x), float(y), float(height))
+                    detections.append(PassageDetection("ring", 1, center, confidence))
         return detections
 
     def _near_gate_anchor(self, index, stamp, position):
