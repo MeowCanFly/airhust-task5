@@ -98,6 +98,9 @@ class MissionConfig:
     hover_duration: float = 3.0
     passage_align_distance: float = 0.8
     passage_cross_distance: float = 0.8
+    gate1_observe_x: float = 8.05
+    gate1_observe_y: float = 2.5
+    gate1_observe_z: float = 2.2
     pad_search_dwell: float = 1.0
     land_ground_z: float = 0.15
     land_stable_duration: float = 1.0
@@ -531,8 +534,22 @@ class MissionStateMachine(object):
 
     def _update_passage_align(self, now):
         """Track the current visible gate/ring and approach its alignment pose."""
-        target = self._current_passage_target(now)
+        observation_pending = self._gate1_observation_pending()
+        target = self._current_passage_target(
+            now, allow_untracked=observation_pending
+        )
         if target is None:
+            if observation_pending and self.state == States.GATE_ALIGN:
+                self._set_goal(Goal(
+                    self.config.gate1_observe_x,
+                    self.config.gate1_observe_y,
+                    self.config.gate1_observe_z,
+                ))
+                if not self._at_goal():
+                    return
+                self._enter_safe_hold(
+                    "Gate 1 is not tracked at the observation point", now
+                )
             return
         goal = Goal(
             target.x - self.config.passage_align_distance,
@@ -568,7 +585,16 @@ class MissionStateMachine(object):
         else:
             self._transition(States.QR_INSPECT, now, "Both gates crossed")
 
-    def _current_passage_target(self, now):
+    def _gate1_observation_pending(self):
+        """Allow a nominal approach only before the first gate is observable."""
+        return (
+            self.config.passage_mode == "gate"
+            and self.current_passage_index == 1
+            and self.pose is not None
+            and self.pose.x < self.config.gate1_observe_x - self.config.position_xy_tolerance
+        )
+
+    def _current_passage_target(self, now, allow_untracked=False):
         sample = self.latest_passage
         if sample is None:
             if now - self.state_since > self.config.passage_timeout:
@@ -586,6 +612,8 @@ class MissionStateMachine(object):
             if target.kind == kind and target.index == self.current_passage_index
         ]
         if not matches:
+            if allow_untracked:
+                return None
             self._enter_safe_hold(
                 "Current passage %s/%d is not tracked"
                 % (kind, self.current_passage_index), now,

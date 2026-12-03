@@ -95,13 +95,15 @@ def update(machine, stamp, service_success=True):
         machine.complete_service(request.name, service_success)
 
 
-def focused_machine(state, passage_mode="gate", qr_category="doubao"):
+def focused_machine(state, passage_mode="gate", qr_category="doubao", initial_pose=None):
     config = MissionConfig(passage_mode=passage_mode)
     machine = MissionStateMachine(config)
     machine.initialized = True
     machine.last_now = 9.9
     machine.qr_category = qr_category
-    if state == States.QR_INSPECT:
+    if initial_pose is not None:
+        pose = initial_pose
+    elif state == States.QR_INSPECT:
         pose = (13.0, 0.0, 1.2)
     elif state == States.TAKEOFF:
         pose = (0.0, 0.0, 0.0)
@@ -353,6 +355,52 @@ class StateMachineTest(unittest.TestCase):
         machine.add_passage_targets(passage(10.3, visible=True))
         update(machine, 10.3)
         self.assertEqual(machine.state, States.GATE_CROSS)
+
+    def test_gate1_untracked_advances_to_observation_point(self):
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(6.5, 0.0, 1.2))
+        common_inputs(machine, 10.1, pose=(6.5, 0.0, 1.2))
+        machine.add_passage_targets(PassageBatch(
+            stamp=10.1, received=10.1, frame_id="map", targets=[]
+        ))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertEqual(machine.goal, Goal(8.05, 2.5, 2.2))
+
+    def test_gate1_observation_still_requires_fresh_visible_target(self):
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 2.2))
+        common_inputs(machine, 10.1, pose=(8.05, 2.5, 2.2))
+        machine.add_passage_targets(PassageBatch(
+            stamp=10.1, received=10.1, frame_id="map", targets=[]
+        ))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+
+        common_inputs(machine, 10.3, pose=(8.05, 2.5, 2.2))
+        machine.add_passage_targets(passage(10.3, index=1, visible=True))
+        update(machine, 10.3)
+        common_inputs(machine, 10.4, pose=(8.05, 2.5, 2.2))
+        machine.add_passage_targets(passage(10.4, index=1, visible=True))
+        update(machine, 10.4)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.0))
+
+    def test_gate1_invisible_target_cannot_use_observation_approach(self):
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(6.5, 0.0, 1.2))
+        common_inputs(machine, 10.1, pose=(6.5, 0.0, 1.2))
+        machine.add_passage_targets(passage(10.1, index=1, visible=False))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+        self.assertNotEqual(machine.goal, Goal(8.05, 2.5, 2.2))
+
+    def test_gate1_observation_requires_fresh_passage_stream(self):
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(6.5, 0.0, 1.2))
+        common_inputs(machine, 10.1, pose=(6.5, 0.0, 1.2))
+        machine.add_passage_targets(PassageBatch(
+            stamp=9.0, received=10.1, frame_id="map", targets=[]
+        ))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+        self.assertNotEqual(machine.goal, Goal(8.05, 2.5, 2.2))
 
     def test_gate_cross_stops_on_target_timeout(self):
         machine = focused_machine(States.GATE_CROSS)

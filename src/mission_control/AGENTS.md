@@ -15,6 +15,9 @@
 所有计时使用 ROS time。门环或图片结果过期后不得继续推进；SAFE_HOLD 恢复必须重新检查
 当前输入有效。点云失效由本节点进入 SAFE_HOLD，避障节点依据 `/mission/state` 安全悬停。
 新增阈值必须注册为 ROS 私参，并在 README 写明默认值和依据。
+首门观测接近只能使用已登记的 map 参数目标，不得读取 Gazebo 真值。只允许在视觉流有效但
+首门尚未跟踪时接近观测点；visible=false、输入超时、无效输入或到位仍无目标时必须
+SAFE_HOLD。获得新鲜 visible=true 后才允许进入精确对齐和穿越。
 
 纯逻辑回归：`python3 src/mission_control/test/test_state_machine.py`。
 构建后回归：`catkin_make run_tests_mission_control && catkin_test_results`。

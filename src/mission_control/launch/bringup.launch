@@ -7,6 +7,7 @@
     <arg name="passage_mode" default="gate"/>
     <arg name="fcu_action_timeout" default="12.0"/>
     <arg name="service_max_failures" default="10"/>
+    <arg name="avoidance_max_z" default="2.3"/>
 
     <include file="$(find airhust_complete_mission)/launch/mission.launch">
         <arg name="seed" value="$(arg seed)"/>
@@ -16,7 +17,9 @@
 
     <include if="$(arg enable_vision)" file="$(find perception_vision)/launch/pad.launch"/>
     <include file="$(find perception_pointcloud)/launch/pointcloud.launch"/>
-    <include file="$(find planning_avoidance)/launch/avoidance.launch"/>
+    <include file="$(find planning_avoidance)/launch/avoidance.launch">
+        <arg name="max_z" value="$(arg avoidance_max_z)"/>
+    </include>
 
     <node pkg="mission_control" type="mission_node.py" name="mission_control" output="screen">
         <param name="passage_mode" value="$(arg passage_mode)"/>
