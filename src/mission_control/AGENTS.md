@@ -5,6 +5,23 @@
 本包额外维护共享资产：src/airhust_complete_mission（地图包）、src/mission_msgs、docs/interfaces.md、.github/。改动地图包时保持任务书规则不变。
 集成测试：roslaunch mission_control bringup.launch seed:=<N> gui:=false，至少覆盖 3 个不同 seed，PR 中附结果。
 
+## 最小任务状态机
+
+生产节点 `scripts/mission_node.py` 只能发布 `/mission/goal` 与 `/mission/state`，两者均 latch=true；
+禁止发布任何 setpoint，禁止订阅 `/mission/qr_text` 或 Gazebo 测试真值。状态逻辑在
+`scripts/mission_state_machine.py`，只能使用 docs/interfaces.md 登记的 16 个大写状态。
+默认穿门，`passage_mode=ring` 为备选；RETURN_CORRIDOR 第一版保持关闭。
+
+所有计时使用 ROS time。门环或图片结果过期后不得继续推进；SAFE_HOLD 恢复必须重新检查
+当前输入有效。点云失效由本节点进入 SAFE_HOLD，避障节点依据 `/mission/state` 安全悬停。
+新增阈值必须注册为 ROS 私参，并在 README 写明默认值和依据。
+
+纯逻辑回归：`python3 src/mission_control/test/test_state_machine.py`。
+构建后回归：`catkin_make run_tests_mission_control && catkin_test_results`。
+完整三 seed 记录保存在本包 docs/validation.md；未实际运行的项目必须标为待测，不得虚构结果。
+`scripts/mock_mission_input.py` 仅用于 ROS mock 测试，不是生产节点；禁止加入生产 bringup，
+禁止与真实 MAVROS/感知发布者同时运行，禁止让它发布底层 setpoint 或使用任务测试真值。
+
 ## 上游 seed 支持
 
 `mission.launch` 的 `seed` 已作为私参 `~seed` 传入 `mission_spawner`，`spawn_random.py` 在随机选择前调用 `random.seed(seed)`。因此集成测试可按 seed 精确复现布局：`roslaunch mission_control bringup.launch seed:=<N> gui:=false`。对照两轮启动时，取 `spawn_random.py` 日志中的 `LAYOUT seed=...` 一行即可。
