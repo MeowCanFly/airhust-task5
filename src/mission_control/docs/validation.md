@@ -1,0 +1,197 @@
+# mission_control 验证记录
+
+## 自动测试
+
+2026-12-01，在当前工作树使用 Python 3.8.16 执行：
+
+```bash
+python3 src/mission_control/test/test_state_machine.py
+```
+
+结果：30 项通过。覆盖正常穿门主线、空识别、重复时间戳、识别/门环/点云输入停止、
+无效识别和位姿、QR 连续三周期、PAD 类别匹配、LAND 前复核、门/环失锁、
+SAFE_HOLD 恢复、FCU 断连、map 跳变、服务连续失败、16 状态集合及生产节点发布边界。
+新增静态检查覆盖 mock 节点名、6 个输入 topic、3 个 MAVROS 服务、4 个场景、
+PassageTarget 常量、禁用接口和三个脚本的 catkin 安装清单。
+首门观测接近新增 4 项：未跟踪时接近观测点、到位仍需可见目标、visible=false 禁止接近、
+视觉流超时禁止接近。
+首门稳定性新增 2 项：实飞位姿下首次可见不得提前完成观测、恢复需要 3 个不同时间戳且重复
+时间戳不计数。恢复与精确对齐共享连续观测计数。
+
+当前 Windows 环境没有 ROS/Gazebo，Agent 未执行 rostest 或完整仿真。
+2026-12-02 用户在 Linux VM 执行 `catkin_make run_tests_mission_control` 和
+`catkin_test_results`：24 tests，0 errors，0 failures，0 skipped。
+2026-12-02 的 ROS mock 结果由用户在 Linux VM 执行并回报日志。随后已进行 seed 42 实时
+Gazebo 联调，结果见下文；完整主线仍未通过。
+
+## ROS mock 四场景
+
+### VM 实测记录
+
+| 场景 | 结果 | 用户回报的 VM 日志摘要 |
+| --- | --- | --- |
+| normal | 通过 | 两次 GATE_ALIGN/GATE_CROSS，QR 连续三帧，PAD_APPROACH -> LAND -> DONE |
+| empty | 通过 | GATE_ALIGN -> SAFE_HOLD（gate/1 未跟踪）-> ABORT |
+| stalled：recognitions | 通过 | QR_INSPECT -> SAFE_HOLD（Recognition input timed out）-> ABORT |
+| stalled：pose | 通过 | TAKEOFF -> SAFE_HOLD（Map pose invalid or timed out）-> ABORT |
+| invalid：all | 通过 | CROSS_OBSTACLES -> SAFE_HOLD（Obstacle input invalid）-> ABORT |
+| invalid：passage | 通过 | GATE_ALIGN -> SAFE_HOLD（gate/1 不可见）-> ABORT |
+| invalid：recognition | 通过 | 修复后 QR_INSPECT 只进入一次 SAFE_HOLD，持续无效后 ABORT；无恢复振荡，未进入 PAD_SEARCH |
+
+以上记录不代表真实飞控或 Gazebo 动力学验收通过。非法识别首次测试曾发现 mock 在
+SAFE_HOLD 改发空数组，导致 QR_INSPECT/SAFE_HOLD 振荡；修复后复测通过，状态机逻辑未改。
+
+### 首门观测接近与稳定性
+
+#13 对原包和新架次的逐帧诊断表明，柱区出口机位的地面视野距门墙前缘仍约 1.1 m，
+门检测分数为 0 是因为尚未看到门，而不是检测器失效。主线 `841be69` 已包含视觉 PR
+#49/#50/#51。首门观测接近实现只在视觉流有效但未跟踪时前往 `(8.05, 2.50, 2.20)`，
+到位后仍要求新鲜 `gate/1 visible=true`，不放宽任何安全阈值。
+
+该观测点高于避障默认 `max_z=1.8`，因此 bringup 通过既有参数设置 `avoidance_max_z=2.3`，
+不修改避障源码或穿越高度。当前只完成纯逻辑回归，尚未验证实际航迹、障碍间隙、
+门 1 持续可见性或完整主线，不能记为通过。
+
+`17d590a` 的 VM 实飞已到达首门观测区并触发观测 goal，但首次可见时高度约 2.02 m，
+距观测点 2.20 m 尚差 0.18 m，超过 0.15 m 高度容差。状态机提前发布精确对齐目标，
+随后出现 visible=false 和 7 次恢复/失锁抖动，最终 ABORT；未进入门穿越、第二道门、
+QR/PAD 或任务 DONE。该轮 `live_gazebo`、seed=42 的日志为
+`~/airhust_data/integration/seed42_gate1_observation.log`，SHA-256 为
+`65f55cf6019f61d0be21a90b2d151ff8cd83ea956a6005a669f462f5da901350`。
+
+本次稳定性修复因此加入完整 XYZ 到位判断和首门连续 3 个不同时间戳可见确认，避免提前
+对齐及恢复抖动。修复仍需在 VM 复验实际到位、连续可见、通过门 1 和后续主线，不得把上一轮
+到达观测区写成通过。
+
+### live_gazebo 联调记录
+
+| 日期 | 提交 | seed | 输入 | 结果 | 首个阻断点 |
+| --- | --- | ---: | --- | --- | --- |
+| 2026-12-02 | `8e2d4f3` | 42 | `live_gazebo` | FAIL | PX4 尚未 ready 时 arming 连续失败 3 次，进入 ABORT；同时 `/livox/lidar` 无输入 |
+| 2026-12-02 | `8e2d4f3` + `65fa403` | 42 | `live_gazebo` | PARTIAL | 起飞、悬停和柱区推进已通过；GATE_ALIGN 无 `gate/1` 跟踪目标，进入 SAFE_HOLD/ABORT |
+
+日志目录：`/home/airhust/.ros/log/68628af8-ee43-11f1-999b-9145f61c4a17/`。
+该轮还触发了视觉依赖运行时 AutoUpdate；干净验收环境应先预装依赖并重启，不得依赖运行时安装。
+
+bringup 已将 `fcu_action_timeout` 调到 12 秒、`service_max_failures` 调到 10，
+仅用于覆盖 PX4 SITL 启动期。后续复测已通过解锁、起飞、悬停和柱区推进，
+但这不等于完整主线通过。Livox 无输入属于独立阻塞，复测前必须确认真实 `/livox/lidar`
+持续出帧。
+
+后续 Livox 复测使用仓库外 `~/livox_debug_models/livox_mid360` 覆盖，为 `laser_livox`
+ray 传感器补充 `<always_on>true</always_on>`。实测 `/livox/lidar` 约 9.9 Hz，点云节点
+持续输出障碍物数量，说明输入链路已恢复。
+
+当前 seed 42 的首个主线阻断为视觉门检测：进入 GATE_ALIGN 后
+`/vision/passage_targets` 持续为空，状态机报告 `Current passage gate/1 is not tracked`，
+随后 SAFE_HOLD/ABORT。CameraInfo 和 MAVROS 位姿均存在，`passage_enabled=true`，需由视觉
+方向结合实际 1.2 m 高度、图像与位姿时间差继续定位。不得用历史门位姿绕过该阻断。
+
+本轮日志目录：`/home/airhust/.ros/log/246a68ae-ee46-11f1-999b-9145f61c4a17/`。
+输入 bag：`~/airhust_data/integration/seed42_gate_inputs.bag`（约 29.3 MB，含图像、
+CameraInfo、MAVROS 位姿、门目标和任务状态；不提交 Git）。
+
+### 复现命令
+
+先在仓库根目录执行 `catkin_make`，再确认 devel 中三个入口均已生成且可执行：
+
+```bash
+test -x ~/airhust-task5/devel/lib/mission_control/mission_node.py
+test -x ~/airhust-task5/devel/lib/mission_control/mission_state_machine.py
+test -x ~/airhust-task5/devel/lib/mission_control/mock_mission_input.py
+```
+
+每个场景都要重新启动 mock 和 mission_node，
+避免上一轮的 DONE、ABORT、锁存状态或服务结果影响下一轮。roscore 可以持续运行。
+
+终端 1：
+
+```bash
+roscore
+```
+
+终端 2（以 normal 为例；其他场景只替换 rosparam 的 scenario 值）：
+
+```bash
+source ~/airhust-task5/devel/setup.bash
+rosparam set /mock_mission_input/scenario normal
+rosrun mission_control mock_mission_input.py
+```
+
+终端 3：
+
+```bash
+source ~/airhust-task5/devel/setup.bash
+rosrun mission_control mission_node.py
+```
+
+终端 4（逐条执行；echo 命令会持续占用终端）：
+
+```bash
+source ~/airhust-task5/devel/setup.bash
+rostopic echo /mission/state
+rostopic echo /mission/goal
+rostopic hz /mission/state
+rostopic info /mavros/setpoint_raw/local
+```
+
+预期 `/mission/state` 在变化时立即更新、稳定状态约 1 Hz；goal 的 frame 为 `map`，
+四元数 `w=1`；`/mavros/setpoint_raw/local` 没有发布者（可能显示 unknown topic）。
+
+| 场景 | 启动前参数 | 当前实现的预期状态序列 |
+| --- | --- | --- |
+| normal | `scenario=normal` | INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES -> GATE_ALIGN -> GATE_CROSS -> GATE_ALIGN -> GATE_CROSS -> QR_INSPECT -> PAD_SEARCH -> PAD_APPROACH -> LAND -> DONE |
+| empty | `scenario=empty` | INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES -> GATE_ALIGN -> SAFE_HOLD -> ABORT |
+| stalled（识别流） | `scenario=stalled`，`stalled_input=recognitions` | 正常通过两道门到 QR_INSPECT -> SAFE_HOLD -> ABORT |
+| stalled（位姿流） | `scenario=stalled`，`stalled_input=pose` | INIT -> TAKEOFF -> SAFE_HOLD -> ABORT |
+| invalid（全部注入） | `scenario=invalid`，`invalid_input=all` | INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES -> SAFE_HOLD -> ABORT |
+
+empty 的 recognition/passage 数组仍以 5 Hz 发布，因此不是“节点停止发布”。
+当前状态机把持续空 passage 数组视为“当前门未被跟踪”，所以先 SAFE_HOLD，持续无目标再
+ABORT；它不会进入 GATE_CROSS，也不会把空识别当成 QR/PAD 成功结果。
+
+invalid 默认同时提供 `valid=false` 障碍、`visible=false` 门和非法识别标签，最先在
+CROSS_OBSTACLES 被障碍输入拦截。要分别定位门和识别异常，使用以下独立参数：
+
+```bash
+# 门失锁：正常到 GATE_ALIGN，再 SAFE_HOLD -> ABORT，不得进入 GATE_CROSS
+rosparam set /mock_mission_input/scenario invalid
+rosparam set /mock_mission_input/invalid_input passage
+
+# 识别非法：正常到 QR_INSPECT，再 SAFE_HOLD -> ABORT，不得进入 PAD_SEARCH/LAND
+rosparam set /mock_mission_input/scenario invalid
+rosparam set /mock_mission_input/invalid_input recognition
+
+# 仅障碍无效：在 CROSS_OBSTACLES 进入 SAFE_HOLD -> ABORT
+rosparam set /mock_mission_input/scenario invalid
+rosparam set /mock_mission_input/invalid_input obstacles
+```
+
+`normal` mock 根据公开的 `/mission/state` 和 `/mission/goal` 推进位姿，每个 20 Hz 周期最多
+移动 0.05 m，避免把目标切换误做成瞬时位置跳变；QR/PAD 阶段按图像周期发布识别结果。
+setpoint feedback 为 20 Hz，位姿/FCU 状态为 20 Hz，
+障碍为 10 Hz，识别与门环为 5 Hz。mock 不连接 Gazebo，不读取任何任务真值。
+
+## 三 seed 集成验收（待测）
+
+在标准 Linux VM 构建后依次执行，每个 seed 使用单独终端和独立日志：
+
+```bash
+roslaunch mission_control bringup.launch seed:=42 gui:=false 2>&1 | tee /tmp/mission_seed42.log
+roslaunch mission_control bringup.launch seed:=7 gui:=false 2>&1 | tee /tmp/mission_seed7.log
+roslaunch mission_control bringup.launch seed:=2026 gui:=false 2>&1 | tee /tmp/mission_seed2026.log
+```
+
+```bash
+grep -E 'LAYOUT seed=| -> |SAFE_HOLD|MISSION ABORT' /tmp/mission_seed42.log
+```
+
+| seed | LAYOUT 原文 | 状态迁移日志 | 任务完成 | 异常注入结果 |
+| --- | --- | --- | --- | --- |
+| 42 | 待测 | 待测 | 待测 | 待测 |
+| 7 | 待测 | 待测 | 待测 | 待测 |
+| 2026 | 待测 | 待测 | 待测 | 待测 |
+
+完整验收要求每次从 INIT 到 DONE，并记录实际 LAYOUT、全部状态迁移、碰撞/中止原因和
+异常注入结果。当前实时点云、视觉、避障和状态机已接入，但 seed 42 尚未完成，
+不应把任何 seed 标为完成。
