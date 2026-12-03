@@ -129,6 +129,7 @@ class VisionNode:
                         [pose.orientation.x, pose.orientation.y, pose.orientation.z,
                          pose.orientation.w],
                         self.camera_translation, self.camera_rpy,
+                        image_stamp=image_stamp.to_sec(),
                     )
                     current = {(d.kind, d.index): d for d in detections}
                 except (cv2.error, TypeError, ValueError) as error:
