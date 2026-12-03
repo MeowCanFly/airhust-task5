@@ -187,10 +187,11 @@ class StateMachineTest(unittest.TestCase):
         self.assertEqual(machine.state, States.GATE_ALIGN)
         self.assertEqual(machine.current_passage_index, 1)
 
-        now += 0.1
-        common_inputs(machine, now, pose=(7.8, -2.5, 1.0))
-        machine.add_passage_targets(passage(now, index=1))
-        update(machine, now)
+        for _ in range(3):
+            now += 0.1
+            common_inputs(machine, now, pose=(7.8, -2.5, 1.0))
+            machine.add_passage_targets(passage(now, index=1))
+            update(machine, now)
         self.assertEqual(machine.state, States.GATE_CROSS)
 
         now += 0.1
@@ -375,13 +376,71 @@ class StateMachineTest(unittest.TestCase):
         update(machine, 10.1)
         self.assertEqual(machine.state, States.SAFE_HOLD)
 
+        for stamp in (10.3, 10.4):
+            common_inputs(machine, stamp, pose=(8.05, 2.5, 2.2))
+            machine.add_passage_targets(passage(stamp, index=1, visible=True))
+            update(machine, stamp)
+            self.assertEqual(machine.state, States.SAFE_HOLD)
+        common_inputs(machine, 10.5, pose=(8.05, 2.5, 2.2))
+        machine.add_passage_targets(passage(10.5, index=1, visible=True))
+        update(machine, 10.5)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+
+        common_inputs(machine, 10.6, pose=(8.05, 2.5, 2.2))
+        machine.add_passage_targets(passage(10.6, index=1, visible=True))
+        update(machine, 10.6)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.0))
+
+    def test_gate1_first_visible_does_not_finish_observation_early(self):
+        machine = focused_machine(
+            States.GATE_ALIGN, initial_pose=(7.92, 2.70, 2.02)
+        )
+        common_inputs(machine, 10.1, pose=(7.92, 2.70, 2.02))
+        machine.add_passage_targets(passage(10.1, index=1, visible=True))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertEqual(machine.goal, Goal(8.05, 2.5, 2.2))
+
+        common_inputs(machine, 10.2, pose=(7.92, 2.70, 2.02))
+        machine.add_passage_targets(passage(10.2, index=1, visible=False))
+        update(machine, 10.2)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+
+        for stamp in (10.3, 10.4):
+            common_inputs(machine, stamp, pose=(7.92, 2.70, 2.02))
+            machine.add_passage_targets(passage(stamp, index=1, visible=True))
+            update(machine, stamp)
+            self.assertEqual(machine.state, States.SAFE_HOLD)
+        common_inputs(machine, 10.5, pose=(7.92, 2.70, 2.02))
+        machine.add_passage_targets(passage(10.5, index=1, visible=True))
+        update(machine, 10.5)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+
+        common_inputs(machine, 10.6, pose=(7.92, 2.70, 2.02))
+        machine.add_passage_targets(passage(10.6, index=1, visible=True))
+        update(machine, 10.6)
+        self.assertEqual(machine.goal, Goal(8.05, 2.5, 2.2))
+
+    def test_gate1_visible_cycles_require_distinct_stamps(self):
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 2.2))
+        common_inputs(machine, 10.1, pose=(8.05, 2.5, 2.2))
+        machine.add_passage_targets(passage(10.1, index=1, visible=True))
+        update(machine, 10.1)
+        common_inputs(machine, 10.2, pose=(8.05, 2.5, 2.2))
+        machine.add_passage_targets(passage(10.1, index=1, visible=True))
+        update(machine, 10.2)
+        self.assertEqual(machine.passage_visible_count, 1)
+        self.assertNotEqual(machine.goal, Goal(7.8, -2.5, 1.0))
+
         common_inputs(machine, 10.3, pose=(8.05, 2.5, 2.2))
         machine.add_passage_targets(passage(10.3, index=1, visible=True))
         update(machine, 10.3)
+        self.assertEqual(machine.passage_visible_count, 2)
         common_inputs(machine, 10.4, pose=(8.05, 2.5, 2.2))
         machine.add_passage_targets(passage(10.4, index=1, visible=True))
         update(machine, 10.4)
-        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertEqual(machine.passage_visible_count, 3)
         self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.0))
 
     def test_gate1_invisible_target_cannot_use_observation_approach(self):

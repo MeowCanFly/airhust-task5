@@ -41,6 +41,9 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
 - 首门 `GATE_ALIGN` 在视觉流有效但尚未跟踪到门时，先前往首观测点
   `(8.05, 2.50, 2.20)`。到达后仍必须取得新鲜 `visible=true` 的 gate/1，才允许继续
   精确对齐。该点来自 #13 的三种门型定点验证，不是 Gazebo 真值订阅。
+- 首门观测点到位按完整 XYZ 容差判断。首次可见不会提前结束观测；精确对齐和 SAFE_HOLD
+  恢复均要求连续 `gate1_visible_cycles=3` 个不同时间戳的可见观测（5 Hz 下约 0.6 s）。
+  恢复与对齐共享同一段连续计数，不会重复等待。第二道门和方环保留原有处理。
 - 首门观测接近只处理“目标缺失”；目标 `visible=false`、输入超时或无效输入仍直接进入
   `SAFE_HOLD`，不得借观测接近继续穿越。到位后仍无目标时同样进入 `SAFE_HOLD`。
 - 对齐点位于目标 map `-x` 方向，穿越点位于目标 map `+x` 方向，与目标局部 `+x` 主线一致。
@@ -68,6 +71,7 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
 | `position_xy_tolerance` / `position_z_tolerance` (0.25 / 0.15 m) | 起飞、悬停、对齐和接近共用的初始工程容差 |
 | `passage_align_distance` / `passage_cross_distance` (0.8 / 0.8 m) | 对齐距离落在视觉已采样的门前 0.5–1.0 m 区间；穿越距离待闭环调参 |
 | `gate1_observe_x/y/z` (8.05 / 2.50 / 2.20 m) | #13 验证的首门首观测点；只用于首门未跟踪时的接近，多 seed 仍需复验 |
+| `gate1_visible_cycles` (3) | 首门精确对齐与 SAFE_HOLD 恢复的连续可见帧数；仅计不同时间戳，避免短暂可见引起抖动 |
 | `avoidance_max_z` (2.3 m) | bringup 覆盖避障既有 `max_z`，使 2.2 m 观测高度可达；不改变门中心穿越目标高度 |
 | `pad_search_dwell` (1.0 s) | 每个候选点至少等待若干个 5 Hz 识别周期 |
 | `land_ground_z` / `land_stable_duration` (0.15 m / 1.0 s) | 用 map 相对高度和持续时间确认接地 |

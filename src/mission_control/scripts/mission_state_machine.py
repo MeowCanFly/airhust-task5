@@ -101,6 +101,7 @@ class MissionConfig:
     gate1_observe_x: float = 8.05
     gate1_observe_y: float = 2.5
     gate1_observe_z: float = 2.2
+    gate1_visible_cycles: int = 3
     pad_search_dwell: float = 1.0
     land_ground_z: float = 0.15
     land_stable_duration: float = 1.0
@@ -265,6 +266,9 @@ class MissionStateMachine(object):
         self.last_qr_stamp = None
         self.pad_target = None  # type: Optional[RecognitionItem]
         self.landed_since = None
+        self.passage_visible_key = None
+        self.passage_visible_count = 0
+        self.passage_visible_stamp = None
 
         # Recovery and MAVROS service bookkeeping.
         self.resume_state = None
@@ -404,7 +408,7 @@ class MissionStateMachine(object):
             if self.state not in (States.INIT, States.DONE, States.ABORT):
                 self._enter_abort("ROS time moved backwards", now)
         self.last_now = now
-        self._accept_latest_inputs()
+        self._accept_latest_inputs(now)
         return now
 
     def _take_pending_recognitions(self):
@@ -439,12 +443,13 @@ class MissionStateMachine(object):
             return
         self._enter_abort("No handler for state %s" % self.state, now)
 
-    def _accept_latest_inputs(self):
+    def _accept_latest_inputs(self, now):
         for sample in self.pending_obstacles:
             self.latest_obstacles = sample
         self.pending_obstacles = []
         for sample in self.pending_passages:
             self.latest_passage = sample
+            self._track_passage_visibility(sample, now)
         self.pending_passages = []
         for sample in self.pending_recognitions:
             self.latest_recognition = sample
@@ -551,6 +556,17 @@ class MissionStateMachine(object):
                     "Gate 1 is not tracked at the observation point", now
                 )
             return
+        if self.config.passage_mode == "gate" and self.current_passage_index == 1:
+            if observation_pending:
+                self._set_goal(Goal(
+                    self.config.gate1_observe_x,
+                    self.config.gate1_observe_y,
+                    self.config.gate1_observe_z,
+                ))
+                if not self._at_goal():
+                    return
+            if self.passage_visible_count < self.config.gate1_visible_cycles:
+                return
         goal = Goal(
             target.x - self.config.passage_align_distance,
             target.y,
@@ -587,12 +603,43 @@ class MissionStateMachine(object):
 
     def _gate1_observation_pending(self):
         """Allow a nominal approach only before the first gate is observable."""
-        return (
-            self.config.passage_mode == "gate"
-            and self.current_passage_index == 1
-            and self.pose is not None
-            and self.pose.x < self.config.gate1_observe_x - self.config.position_xy_tolerance
+        if (self.config.passage_mode != "gate"
+                or self.current_passage_index != 1 or self.pose is None):
+            return False
+        horizontal = math.hypot(
+            self.pose.x - self.config.gate1_observe_x,
+            self.pose.y - self.config.gate1_observe_y,
         )
+        if horizontal <= self.config.position_xy_tolerance:
+            return abs(self.pose.z - self.config.gate1_observe_z) > self.config.position_z_tolerance
+        # Keep the exact alignment x from becoming pending due to float rounding.
+        return self.pose.x < self.config.gate1_observe_x - self.config.position_xy_tolerance - 1e-9
+
+    def _track_passage_visibility(self, sample, now):
+        if not sample.valid or not self._fresh(sample.stamp, now, self.config.passage_timeout):
+            self._reset_passage_visibility()
+            return
+        kind = "gate" if self.config.passage_mode == "gate" else "ring"
+        key = (kind, self.current_passage_index)
+        matches = [
+            target for target in sample.targets
+            if target.kind == kind and target.index == self.current_passage_index
+            and target.visible
+        ]
+        if not matches:
+            self._reset_passage_visibility()
+            return
+        if key != self.passage_visible_key:
+            self.passage_visible_count = 1
+        elif sample.stamp != self.passage_visible_stamp:
+            self.passage_visible_count += 1
+        self.passage_visible_key = key
+        self.passage_visible_stamp = sample.stamp
+
+    def _reset_passage_visibility(self):
+        self.passage_visible_key = None
+        self.passage_visible_count = 0
+        self.passage_visible_stamp = None
 
     def _current_passage_target(self, now, allow_untracked=False):
         sample = self.latest_passage
@@ -787,6 +834,10 @@ class MissionStateMachine(object):
             )
             if not valid_target:
                 blockers.append("fresh visible passage target")
+            if (self.resume_state == States.GATE_ALIGN
+                    and self.current_passage_index == 1
+                    and self.passage_visible_count < self.config.gate1_visible_cycles):
+                blockers.append("stable gate/1 visibility")
         if self.resume_state in RECOGNITION_STATES:
             sample = self.latest_recognition
             if (sample is None or not sample.valid or not self._fresh(
@@ -873,6 +924,8 @@ class MissionStateMachine(object):
         if new_state not in States.ALL:
             raise ValueError("Unregistered mission state: %s" % new_state)
         old_state = self.state
+        if not (old_state == States.SAFE_HOLD and new_state == States.GATE_ALIGN):
+            self._reset_passage_visibility()
         if new_state == States.SAFE_HOLD:
             self.resume_state = old_state
             self.hold_since = now

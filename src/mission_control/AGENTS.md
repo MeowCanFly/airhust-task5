@@ -18,6 +18,9 @@
 首门观测接近只能使用已登记的 map 参数目标，不得读取 Gazebo 真值。只允许在视觉流有效但
 首门尚未跟踪时接近观测点；visible=false、输入超时、无效输入或到位仍无目标时必须
 SAFE_HOLD。获得新鲜 visible=true 后才允许进入精确对齐和穿越。
+首门观测点到位必须同时满足 XY 与 Z 容差。精确对齐和 SAFE_HOLD 恢复使用
+`gate1_visible_cycles` 个不同时间戳的连续可见观测，默认 3 帧；不得用单帧可见或重复时间戳
+触发恢复，也不得让 visible=false 后的历史位姿继续穿越。
 
 纯逻辑回归：`python3 src/mission_control/test/test_state_machine.py`。
 构建后回归：`catkin_make run_tests_mission_control && catkin_test_results`。
