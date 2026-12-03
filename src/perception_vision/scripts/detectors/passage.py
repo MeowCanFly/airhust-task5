@@ -3,6 +3,7 @@
 from collections import deque
 from dataclasses import dataclass
 from itertools import product
+from math import hypot
 
 import cv2
 import numpy as np
@@ -59,6 +60,7 @@ class PassageDetector:
         self.gate_approach_observations = (deque(maxlen=3), deque(maxlen=3))
         self.last_image_stamp = None
         self.side_gate_corrections = [None, None]
+        self.gate2_recovery_observation = None
         # Search slightly beyond the nominal layout to allow map-origin error.
         gate1_x = np.linspace(-1.12, 0.12, 63)
         gate2_x = np.linspace(1.88, 2.12, 13)
@@ -97,6 +99,7 @@ class PassageDetector:
                 for history in self.gate_approach_observations:
                     history.clear()
                 self.side_gate_corrections[:] = [None, None]
+                self.gate2_recovery_observation = None
             self.last_image_stamp = image_stamp
 
         detections = []
@@ -155,6 +158,8 @@ class PassageDetector:
         # The first gate's plane is random. Use the approach estimate to reject
         # longitudinal jumps when only a wall end remains in view.
         anchor = self._near_gate_anchor(index, stamp, position)
+        if index == 2 and (gate is not None or anchor is not None):
+            self.gate2_recovery_observation = None
         if gate is not None:
             x, y, _ = gate.center
             if index == 2 or anchor is None or (abs(x - anchor[0]) <= 0.10 and y == anchor[1]):
@@ -163,26 +168,65 @@ class PassageDetector:
                 return gate
 
         if anchor is None:
+            if index == 2:
+                return self._recover_gate2(stamp, previous_stamp, gray, matrix, position, rotation, distances)
             return None
         reference_x, lane = anchor
         if lane != self.offset[1] - 1.5:
             return self._detect_side_gate(index, reference_x, lane, stamp, gray, position,
                                           rotation, distances)
 
+        tolerance = (0.13, 0.10) if index == 1 else (0.10, 0.10)
+        middle = self._detect_middle_gate(index, anchor, tolerance, gray, matrix, position, rotation)
+        if middle is not None and index == 2 and stamp != previous_stamp:
+            # A new fit confirms the same opening without moving the reference.
+            history.append((stamp, reference_x, lane))
+        return middle
+
+    def _detect_middle_gate(self, index, reference, tolerance, gray, matrix, position, rotation):
         match = fit_middle_gate(gray, matrix, position, rotation, self.offset[2])
         if match is None:
             return None
         (x, y), score = match
-        fit_radius = 0.13 if index == 1 else 0.10
-        if abs(x - reference_x) > fit_radius or abs(y - lane) > 0.10:
+        if abs(x - reference[0]) > tolerance[0] or abs(y - reference[1]) > tolerance[1]:
             return None
-        if index == 2 and stamp != previous_stamp:
-            # A new fit confirms the same opening without moving the reference.
-            history.append((stamp, reference_x, lane))
         center = (float(x), float(y), self.gate_center_height + self.offset[2])
         return PassageDetection("gate", index, center, score)
 
-    def _detect_side_gate(self, index, reference_x, lane, stamp, gray, position, rotation, distances):
+    def _recover_gate2(self, stamp, previous_stamp, gray, matrix, position, rotation, distances):
+        # Repeating a buffered image must not count as a second observation.
+        if stamp == previous_stamp:
+            return None
+        previous = self.gate2_recovery_observation
+        current = self._unanchored_gate2(stamp, gray, matrix, position, rotation, distances)
+        self.gate2_recovery_observation = (stamp, current) if current is not None else None
+        if current is None or previous is None or not 0.0 < stamp - previous[0] <= 0.45:
+            return None
+        x, y, _ = current.center
+        old_x, old_y, _ = previous[1].center
+        return current if hypot(x - old_x, y - old_y) <= 0.08 else None
+
+    def _unanchored_gate2(self, stamp, gray, matrix, position, rotation, distances):
+        # The second gate has a fixed map plane. The calibrated pose associates
+        # the two independent geometric observations with that gate and lane.
+        reference_x = float(self.gate_centers[1][:, 0].mean() + self.offset[0])
+        lanes = self.gate_centers[1][:3, 1] + self.offset[1]
+        lane = min(lanes, key=lambda y: abs(position[1] - y))
+        if abs(position[1] - lane) > 0.28:
+            return None
+        dx = position[0] - reference_x
+        if lane == self.offset[1] - 1.5:
+            if not -0.23 <= dx <= 0.50:
+                return None
+            return self._detect_middle_gate(2, (reference_x, lane), (0.08, 0.08),
+                                            gray, matrix, position, rotation)
+        if abs(dx) > 0.20:
+            return None
+        return self._detect_side_gate(2, reference_x, lane, stamp, gray, position, rotation,
+                                      distances, track_correction=False)
+
+    def _detect_side_gate(self, index, reference_x, lane, stamp, gray, position, rotation, distances,
+                          *, track_correction=True):
         centers = self.gate_centers[index - 1] + self.offset
         radius = 0.10001 if index == 1 else 0.06001
         centers = centers[abs(centers[:, 0] - reference_x) <= radius]
@@ -222,7 +266,8 @@ class PassageDetector:
             score = scores[row, col]
             if rivals[col] or score < minimum or score - scores[:, rivals].max() < margin:
                 return None
-            self.side_gate_corrections[index - 1] = stamp, lane, corrections[row]
+            if track_correction:
+                self.side_gate_corrections[index - 1] = stamp, lane, corrections[row]
             return PassageDetection("gate", index, tuple(centers[col]), float(score))
 
         def refine(corrections, scores):
@@ -230,7 +275,7 @@ class PassageDetector:
             refined = neighbors(corrections[best_row], 1.0)
             return np.vstack((corrections, refined)), np.vstack((scores, evaluate(refined)))
 
-        warm = self.side_gate_corrections[index - 1]
+        warm = self.side_gate_corrections[index - 1] if track_correction else None
         coarse = SIDE_GATE_CORRECTIONS[:20]
         if warm is not None and warm[1] == lane and 0 < stamp - warm[0] <= 0.6:
             nearby = np.vstack((warm[2], neighbors(warm[2], 0.67)))

@@ -113,5 +113,15 @@ class PassageDetectorTest(unittest.TestCase):
         far = departure + [0.16, 0.0, 0.0]
         self.assertIsNone(detect(np.nan, 13.8, wall_image(far), far))
         self.assertIsNone(detect(np.nan, 26.0))
+        self.assertIsNone(detect(np.nan, 26.0))
+        self.assertIsNone(detect(np.nan, 26.6))
+        reacquired = detect(np.nan, 26.8)
+        if index == 2:
+            self.assertIsNotNone(reacquired)
+            np.testing.assert_allclose(reacquired.center, [gate_x, 2.5, 1.0], atol=0.01)
+        else:
+            self.assertIsNone(reacquired)
+        self.assertIsNone(detect(np.nan, 27.0, black))
+        self.assertIsNone(detect(np.nan, 27.2))
         self.assertIsNone(detect(np.nan, 0.0))
         self.assertIsNone(detect(np.nan, 11.0))
