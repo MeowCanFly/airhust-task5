@@ -16,6 +16,10 @@ from .middle_gate import fit_middle_gate
 
 GATE_SCORE_MIN = 0.52
 GATE2_APPROACH_PITCH = rpy_to_matrix((0.0, radians(-1.30), 0.0))
+GATE_GAP_X, GATE_GAP_Y = np.meshgrid(
+    np.linspace(-0.23, 0.23, 19), np.linspace(-0.34, 0.34, 29), indexing="ij"
+)
+GATE_GAP_POINTS = np.stack((GATE_GAP_X, GATE_GAP_Y, np.zeros_like(GATE_GAP_X)), axis=-1)
 
 SIDE_GATE_CORRECTIONS = np.array(sorted(
     product((0.0, -0.03, 0.03), (0.0, 0.06, 0.12, 0.18), (0.0, -1.5, 1.5), (0.0, -1.5, 1.5)),
@@ -139,7 +143,10 @@ class PassageDetector:
                          | (abs(centers[:, 0] - centers[best, 0]) > 0.12))
             gate = None
             if scores[best] >= GATE_SCORE_MIN and scores[best] - scores[competing].max() >= 0.10:
-                gate = PassageDetection("gate", index, tuple(centers_map[best]), float(scores[best]))
+                center = centers_map[best]
+                side_opening = center[1] != self.offset[1] - 1.5
+                if index != 1 or not side_opening or not self._gate_gap_has_wall(center, distances):
+                    gate = PassageDetection("gate", index, tuple(center), float(scores[best]))
             if retry:
                 gate = self._confirm_gate2_approach(image_stamp, previous_stamp, gate)
             if image_stamp is not None:
@@ -314,6 +321,8 @@ class PassageDetector:
             score = scores[row, col]
             if rivals[col] or score < minimum or score - scores[:, rivals].max() < margin:
                 return None
+            if index == 1 and self._gate_gap_has_wall(centers[col], distances):
+                return None
             if track_correction:
                 self.side_gate_corrections[index - 1] = stamp, lane, corrections[row]
             return PassageDetection("gate", index, tuple(centers[col]), float(score))
@@ -342,6 +351,17 @@ class PassageDetector:
         corrections, scores = refine(np.vstack((corrections, remaining)),
                                     np.vstack((scores, evaluate(remaining))))
         return accept(corrections, scores, 0.52, 0.10)
+
+    def _gate_gap_has_wall(self, center, distances):
+        # A clipped wall can match the side template on either side of the
+        # actual opening. Look for a wall edge spanning the proposed gap.
+        # Sweep across both faces and nearby x offsets to allow projection error.
+        ground = np.array([center[0], center[1], self.offset[2]])
+        points = ground + GATE_GAP_POINTS.reshape(-1, 3)
+        edge = distances(points[None, ...]).reshape(GATE_GAP_POINTS.shape[:2])
+        evidence = np.maximum(0.0, 1.0 - edge / 5.0)
+        visible = np.isfinite(edge).sum(axis=1)
+        return bool(np.any(evidence.sum(axis=1) >= 0.26 * np.maximum(15, visible)))
 
     def _side_gate_scores(self, centers, camera, sample):
         baseline = self.gate_scores(centers, camera, sample)
