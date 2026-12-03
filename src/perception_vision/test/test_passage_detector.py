@@ -103,6 +103,27 @@ class PassageDetectorTest(unittest.TestCase):
         self.assertIsNone(detect(11.4, x=10.65, retry=False))
         self.assertIsNone(detect(11.6))
 
+    def test_gate2_front_limit_refines_only_with_unambiguous_same_lane(self):
+        detector = PassageDetector()
+        frame = np.zeros((16, 16, 3), dtype=np.uint8)
+        intrinsics = [385, 0, 8, 0, 385, 8, 0, 0, 1]
+        gate1, gate2 = [np.zeros(len(centers)) for centers in detector.gate_centers]
+        front = gate2.copy()
+        front[0] = 0.85
+        for shifted_index, rival_score, expected_x in (
+                (9, 0.0, 11.44), (10, 0.0, 11.38), (0, 0.0, 11.38), (9, 0.67, 11.38)):
+            with self.subTest(shifted_index=shifted_index, rival_score=rival_score):
+                shifted = gate2.copy()
+                shifted[shifted_index] = 0.75
+                shifted[11] = rival_score
+                with patch.object(detector, "gate_scores", side_effect=[gate1, front, shifted]):
+                    targets = detector.detect(frame, intrinsics, [10.0, 3.0, 2.0],
+                                              [0, 0, 0, 1], [0, 0, -0.1], [0, np.pi / 2, 0],
+                                              image_stamp=10.0)
+                gate = next(g for g in targets if (g.kind, g.index) == ("gate", 2))
+                self.assertAlmostEqual(gate.center[0], expected_x)
+                self.assertEqual(gate.center[1], 3.5)
+
     def test_middle_gate_uses_distinct_approach_images_and_current_corners(self):
         for index, gate_x in ((1, 9.02), (2, 11.50)):
             with self.subTest(index=index):
