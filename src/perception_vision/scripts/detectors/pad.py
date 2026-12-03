@@ -45,6 +45,10 @@ class PadDetector:
             model = YOLO(self.model_path, task="detect")
         self.model = model
 
+    def warmup(self):
+        frame = np.zeros((self.imgsz, self.imgsz, 3), dtype=np.uint8)
+        self.detect(frame)
+
     def detect(self, frame):
         results = self.model.predict(
             source=frame,

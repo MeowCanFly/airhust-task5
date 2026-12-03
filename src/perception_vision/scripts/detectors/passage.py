@@ -1,11 +1,29 @@
 """Match the visible edges of the Task 5 structures in the downward image."""
 
+from collections import deque
 from dataclasses import dataclass
+from itertools import product
+from math import hypot, radians
 
 import cv2
 import numpy as np
 
 from qr_geometry import OPTICAL_TO_CAMERA, quaternion_to_matrix, rpy_to_matrix
+from .middle_gate import fit_middle_gate
+from .ring_feet import fit_ring_feet
+
+
+GATE_SCORE_MIN = 0.52
+GATE2_APPROACH_PITCH = rpy_to_matrix((0.0, radians(-1.30), 0.0))
+RING_CENTER_HEIGHT = 1.2
+
+SIDE_GATE_CORRECTIONS = np.array(sorted(
+    product((0.0, -0.03, 0.03), (0.0, 0.06, 0.12, 0.18), (0.0, -1.5, 1.5), (0.0, -1.5, 1.5)),
+    key=lambda c: (np.count_nonzero((c[0], c[2], c[3])), abs(c[1] - 0.09)),
+))
+SIDE_GATE_REFINEMENT = np.vstack((np.eye(4), -np.eye(4))) * [0.015, 0.03, 0.75, 0.75]
+SIDE_GATE_CORRECTION_MIN = np.array([-0.06, -0.06, -3.0, -3.0])
+SIDE_GATE_CORRECTION_MAX = np.array([0.06, 0.24, 3.0, 3.0])
 
 
 @dataclass(frozen=True)
@@ -43,18 +61,26 @@ class PassageDetector:
     def __init__(self, map_offset=(9.5, 4.0, 0.0), gate_center_height=1.0):
         self.offset = np.asarray(map_offset, dtype=float)
         self.gate_center_height = gate_center_height
+        self.gate_approach_observations = (deque(maxlen=3), deque(maxlen=3))
+        self.last_image_stamp = None
+        self.side_gate_corrections = [None, None]
+        self.gate2_recovery_observation = None
+        self.gate2_approach_observation = None
         # Search slightly beyond the nominal layout to allow map-origin error.
         gate1_x = np.linspace(-1.12, 0.12, 63)
         gate2_x = np.linspace(1.88, 2.12, 13)
         self.gate_centers = [np.array([(x, y, gate_center_height)
                                        for x in xs for y in (-0.5, -1.5, -2.5)])
                              for xs in (gate1_x, gate2_x)]
-        self.ring_centers = np.array([(x, y, 1.2)
+        self.gate2_reference_x = float(self.gate_centers[1][:, 0].mean() + self.offset[0])
+        self.ring_centers = np.array([(x, y, RING_CENTER_HEIGHT)
                                       for x in np.linspace(-1.15, 1.65, 71)
                                       for y in np.linspace(-5.45, -3.55, 51)])
+        xy = self.ring_centers[:, :2] + self.offset[:2]
+        self.ring_bounds = np.array([xy.min(axis=0), xy.max(axis=0)])
 
     def detect(self, frame, camera_matrix, drone_position, drone_quaternion,
-               camera_translation, camera_rpy):
+               camera_translation, camera_rpy, *, image_stamp=None):
         matrix = np.asarray(camera_matrix, dtype=float).reshape(3, 3)
         if not np.isfinite(matrix).all() or min(matrix[0, 0], matrix[1, 1]) <= 0:
             raise ValueError("passage detection requires calibrated focal lengths")
@@ -68,24 +94,59 @@ class PassageDetector:
         edges = cv2.Canny(gray, 18, 36)
         distance = cv2.distanceTransform(cv2.bitwise_not(edges), cv2.DIST_L2, 3)
 
-        def distances(points):
-            optical = (points - camera_position) @ map_from_optical
+        def distances(points, position=camera_position, rotation=map_from_optical, observed=None):
+            optical = (points - position[..., None, :]) @ rotation
             depth = optical[..., 2]
             homogeneous = optical @ matrix.T
             pixels = homogeneous[..., :2] / np.maximum(depth[..., None], 0.1)
-            return sample_edge_distance(distance, pixels, depth)
+            return sample_edge_distance(distance if observed is None else observed, pixels, depth)
+
+        previous_stamp = self.last_image_stamp
+        if image_stamp is not None:
+            if previous_stamp is not None and image_stamp < previous_stamp:
+                for history in self.gate_approach_observations:
+                    history.clear()
+                self.side_gate_corrections[:] = [None, None]
+                self.gate2_recovery_observation = None
+                self.gate2_approach_observation = None
+            self.last_image_stamp = image_stamp
 
         detections = []
         for index, centers in enumerate(self.gate_centers, 1):
             centers_map = centers + self.offset
             scores = self.gate_scores(centers_map, camera_position, distances)
             best = int(np.argmax(scores))
+            retry = False
+            if index == 2 and image_stamp is not None:
+                distance_to_gate = self.gate2_reference_x - camera_position[0]
+                retry = scores[best] < GATE_SCORE_MIN and 0.95 <= distance_to_gate <= 1.85
+                if retry:
+                    # A small pitch error can shift the projected wall edges
+                    # out of the template at approach distance.
+                    shifted_base = map_from_base @ GATE2_APPROACH_PITCH
+                    shifted_position = np.asarray(drone_position) + shifted_base @ camera_translation
+                    shifted_rotation = shifted_base @ rpy_to_matrix(camera_rpy) @ OPTICAL_TO_CAMERA
+
+                    def shifted_projection(points):
+                        return distances(points, position=shifted_position, rotation=shifted_rotation)
+
+                    scores = self.gate_scores(centers_map, shifted_position, shifted_projection)
+                    best = int(np.argmax(scores))
+                else:
+                    self.gate2_approach_observation = None
             # Reject competing door types or positions in the same x band.
             competing = ((centers[:, 1] != centers[best, 1])
                          | (abs(centers[:, 0] - centers[best, 0]) > 0.12))
-            if scores[best] >= 0.52 and scores[best] - scores[competing].max() >= 0.10:
-                detections.append(PassageDetection("gate", index, tuple(centers_map[best]),
-                                                   float(scores[best])))
+            gate = None
+            if scores[best] >= GATE_SCORE_MIN and scores[best] - scores[competing].max() >= 0.10:
+                gate = PassageDetection("gate", index, tuple(centers_map[best]), float(scores[best]))
+            if retry:
+                gate = self._confirm_gate2_approach(image_stamp, previous_stamp, gate)
+            if image_stamp is not None:
+                gate = self._detect_gate_nearby(index, gate, image_stamp, previous_stamp,
+                                                gray, matrix, camera_position, map_from_optical, distances)
+            if gate is not None:
+                detections.append(gate)
 
         # At high altitude the feet are only a few pixels wide, so unrelated
         # edges can bias the center even when the template scores well.
@@ -97,7 +158,214 @@ class PassageDetector:
             if scores[best] >= 0.38 and scores[best] - scores[far].max() >= 0.10:
                 detections.append(PassageDetection("ring", 1, tuple(centers_map[best]),
                                                    float(scores[best])))
+            else:
+                feet = fit_ring_feet(gray, matrix, camera_position, map_from_optical,
+                                     self.offset[2], self.ring_bounds)
+                if feet is not None:
+                    (x, y), confidence = feet
+                    center = (float(x), float(y), RING_CENTER_HEIGHT + self.offset[2])
+                    detections.append(PassageDetection("ring", 1, center, confidence))
         return detections
+
+    def _near_gate_anchor(self, index, stamp, position):
+        # Start with two distinct approach images. Their estimates only constrain
+        # the search region and cannot produce a detection by themselves.
+        history = self.gate_approach_observations[index - 1]
+        recent = [(x, y) for seen, x, y in history if 0 < stamp - seen <= 12.0]
+        if len(recent) < 2:
+            return None
+        xs, lanes = np.asarray(recent).T
+        lane = lanes[0]
+        if np.any(lanes != lane) or np.ptp(xs) > 0.08:
+            return None
+        reference_x = float(np.median(xs))
+        approach_range = 0.28 if index == 1 else 0.23
+        # Both inner wall ends can still be fitted from behind the second
+        # middle opening when the two long ground edges no longer match.
+        departure_range = 0.50 if index == 2 and lane == self.offset[1] - 1.5 else approach_range
+        dx = position[0] - reference_x
+        if not -approach_range <= dx <= departure_range or abs(position[1] - lane) > 0.35:
+            return None
+        return reference_x, lane
+
+    def _detect_gate_nearby(self, index, gate, stamp, previous_stamp, gray, matrix,
+                            position, rotation, distances):
+        history = self.gate_approach_observations[index - 1]
+        # The first gate's plane is random. Use the approach estimate to reject
+        # longitudinal jumps when only a wall end remains in view.
+        anchor = self._near_gate_anchor(index, stamp, position)
+        if index == 2 and (gate is not None or anchor is not None):
+            self.gate2_recovery_observation = None
+        if gate is not None:
+            x, y, _ = gate.center
+            if index == 2 or anchor is None or (abs(x - anchor[0]) <= 0.10 and y == anchor[1]):
+                if stamp != previous_stamp and position[0] < x - 0.23:
+                    history.append((stamp, x, y))
+                return gate
+
+        if anchor is None:
+            if index == 2:
+                return self._recover_gate2(stamp, previous_stamp, gray, matrix, position, rotation, distances)
+            return None
+        reference_x, lane = anchor
+        if lane != self.offset[1] - 1.5:
+            return self._detect_side_gate(index, reference_x, lane, stamp, gray, position,
+                                          rotation, distances)
+
+        tolerance = (0.13, 0.10) if index == 1 else (0.10, 0.10)
+        middle = self._detect_middle_gate(index, anchor, tolerance, gray, matrix, position, rotation)
+        if middle is not None and index == 2 and stamp != previous_stamp:
+            # A new fit confirms the same opening without moving the reference.
+            history.append((stamp, reference_x, lane))
+        return middle
+
+    def _detect_middle_gate(self, index, reference, tolerance, gray, matrix, position, rotation):
+        match = fit_middle_gate(gray, matrix, position, rotation, self.offset[2])
+        if match is None:
+            return None
+        (x, y), score = match
+        if abs(x - reference[0]) > tolerance[0] or abs(y - reference[1]) > tolerance[1]:
+            return None
+        center = (float(x), float(y), self.gate_center_height + self.offset[2])
+        return PassageDetection("gate", index, center, score)
+
+    def _confirm_gate2_approach(self, stamp, previous_stamp, current):
+        if stamp == previous_stamp:
+            return None
+        previous = self.gate2_approach_observation
+        self.gate2_approach_observation = (stamp, current) if current is not None else None
+        return self._confirmed_gate2_observation(previous, stamp, current)
+
+    def _recover_gate2(self, stamp, previous_stamp, gray, matrix, position, rotation, distances):
+        # Repeating a buffered image must not count as a second observation.
+        if stamp == previous_stamp:
+            return None
+        previous = self.gate2_recovery_observation
+        current = self._unanchored_gate2(stamp, gray, matrix, position, rotation, distances)
+        self.gate2_recovery_observation = (stamp, current) if current is not None else None
+        return self._confirmed_gate2_observation(previous, stamp, current)
+
+    @staticmethod
+    def _confirmed_gate2_observation(previous, stamp, current):
+        if current is None or previous is None or not 0.0 < stamp - previous[0] <= 0.45:
+            return None
+        x, y, _ = current.center
+        old_x, old_y, _ = previous[1].center
+        return current if hypot(x - old_x, y - old_y) <= 0.08 else None
+
+    def _unanchored_gate2(self, stamp, gray, matrix, position, rotation, distances):
+        # The second gate has a fixed map plane. The calibrated pose associates
+        # the two independent geometric observations with that gate and lane.
+        reference_x = self.gate2_reference_x
+        lanes = self.gate_centers[1][:3, 1] + self.offset[1]
+        lane = min(lanes, key=lambda y: abs(position[1] - y))
+        if abs(position[1] - lane) > 0.28:
+            return None
+        dx = position[0] - reference_x
+        if lane == self.offset[1] - 1.5:
+            if not -0.23 <= dx <= 0.50:
+                return None
+            return self._detect_middle_gate(2, (reference_x, lane), (0.08, 0.08),
+                                            gray, matrix, position, rotation)
+        if abs(dx) > 0.20:
+            return None
+        return self._detect_side_gate(2, reference_x, lane, stamp, gray, position, rotation,
+                                      distances, track_correction=False)
+
+    def _detect_side_gate(self, index, reference_x, lane, stamp, gray, position, rotation, distances,
+                          *, track_correction=True):
+        centers = self.gate_centers[index - 1] + self.offset
+        radius = 0.10001 if index == 1 else 0.06001
+        centers = centers[abs(centers[:, 0] - reference_x) <= radius]
+        rivals = centers[:, 1] != lane
+
+        # Blank regions supply neither a wall edge nor evidence of an open gap.
+        dark = (gray <= 3).astype(np.uint8)
+        observed = None
+        if dark.any():
+            dark = cv2.dilate(dark, np.ones((7, 7), np.uint8))
+            edges = cv2.Canny(gray, 18, 36)
+            edges[dark != 0] = 0
+            observed = cv2.distanceTransform(cv2.bitwise_not(edges), cv2.DIST_L2, 3)
+            observed[dark != 0] = np.inf
+
+        def evaluate(corrections):
+            dy, dz, rx, ry = corrections.T
+            zero = np.zeros(len(corrections))
+            cameras = position + np.column_stack((zero, dy, dz))
+            rotations = [cv2.Rodrigues(angles)[0]
+                         for angles in np.radians(np.column_stack((rx, ry, zero)))]
+            camera = np.repeat(cameras, len(centers), axis=0)
+            optical = np.repeat(rotation @ np.asarray(rotations), len(centers), axis=0)
+
+            def sample(points):
+                return distances(points, camera, optical, observed)
+
+            points = np.tile(centers, (len(corrections), 1))
+            return self._side_gate_scores(points, camera, sample).reshape(len(corrections), -1)
+
+        def neighbors(correction, scale):
+            return np.clip(correction + scale * SIDE_GATE_REFINEMENT,
+                           SIDE_GATE_CORRECTION_MIN, SIDE_GATE_CORRECTION_MAX)
+
+        def accept(corrections, scores, minimum, margin):
+            row, col = np.unravel_index(scores.argmax(), scores.shape)
+            score = scores[row, col]
+            if rivals[col] or score < minimum or score - scores[:, rivals].max() < margin:
+                return None
+            if track_correction:
+                self.side_gate_corrections[index - 1] = stamp, lane, corrections[row]
+            return PassageDetection("gate", index, tuple(centers[col]), float(score))
+
+        def refine(corrections, scores):
+            best_row = np.unravel_index(scores.argmax(), scores.shape)[0]
+            refined = neighbors(corrections[best_row], 1.0)
+            return np.vstack((corrections, refined)), np.vstack((scores, evaluate(refined)))
+
+        warm = self.side_gate_corrections[index - 1] if track_correction else None
+        coarse = SIDE_GATE_CORRECTIONS[:20]
+        if warm is not None and warm[1] == lane and 0 < stamp - warm[0] <= 0.6:
+            nearby = np.vstack((warm[2], neighbors(warm[2], 0.67)))
+            gate = accept(nearby, evaluate(nearby), 0.58, 0.12)
+            if gate is not None:
+                return gate
+            coarse = np.vstack((nearby, coarse))
+
+        # Keep the candidate planes and lanes fixed while allowing small pose errors.
+        # Every lane is scored with the same bounded set of corrections.
+        corrections, scores = refine(coarse, evaluate(coarse))
+        gate = accept(corrections, scores, 0.58, 0.12)
+        if gate is not None:
+            return gate
+        remaining = SIDE_GATE_CORRECTIONS[20:]
+        corrections, scores = refine(np.vstack((corrections, remaining)),
+                                    np.vstack((scores, evaluate(remaining))))
+        return accept(corrections, scores, 0.52, 0.10)
+
+    def _side_gate_scores(self, centers, camera, sample):
+        baseline = self.gate_scores(centers, camera, sample)
+        ground = centers.copy()
+        ground[:, 2] = self.offset[2]
+        dx = camera[:, 0] - centers[:, 0]
+        lane_y = centers[:, 1]
+        sides = []
+        for sign, required in ((1, lane_y < lane_y.max()), (-1, lane_y > lane_y.min())):
+            cap_visible = sign * (camera[:, 1] - lane_y) < 0.5
+            corners = []
+            for face in (-1, 1):
+                height = np.linspace(0.015, 0.47, 31)
+                points = np.column_stack((np.full(len(height), face * 0.1),
+                                          np.full(len(height), sign * 0.5), height))
+                edge = sample(ground[:, None, :] + points)
+                corner = visible_mean(np.maximum(0.0, 1.0 - edge / 10.0), edge, 10)
+                corners.append(np.where(cap_visible & (dx * face <= 0.1), corner, 0.0))
+            end_x = np.linspace(-0.08, 0.08, 13)
+            end = np.column_stack((end_x, np.full(len(end_x), sign * 0.5), np.zeros(len(end_x))))
+            edge = sample(ground[:, None, :] + end)
+            cap = visible_mean(np.maximum(0.0, 1.0 - edge / 6.0), edge, 7)
+            sides.append(np.where(required, np.minimum(cap, np.maximum(*corners)), 1.0))
+        silhouette = np.minimum(*sides)
+        return np.where(abs(dx) <= 0.18, np.maximum(baseline, silhouette), baseline)
 
     def gate_scores(self, centers, camera_position, distances):
         # The outer openings each have one door segment, the middle one has two.
@@ -123,7 +391,7 @@ class PassageDetector:
 
         # From inside the opening the bottom of the wall's end face remains
         # visible even when the long edges on either face are occluded.
-        dx = camera_position[0] - centers[:, 0]
+        dx = np.asarray(camera_position)[..., 0] - centers[:, 0]
         before, after = face_scores
         end_x = np.linspace(-0.08, 0.08, 13)
         end = np.column_stack((end_x, np.full(len(end_x), 0.5), np.zeros(len(end_x))))

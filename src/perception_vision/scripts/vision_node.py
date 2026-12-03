@@ -63,6 +63,12 @@ class VisionNode:
                 device=rospy.get_param("~pad_device", "cpu"),
                 imgsz=int(rospy.get_param("~pad_imgsz", 640)),
             )
+            # Initialize the inference backend before the 5 Hz timer can run.
+            try:
+                self.pad_detector.warmup()
+            except Exception as error:
+                # Keep gate and QR processing available if warm-up fails.
+                rospy.logwarn("PAD warm-up failed: %s", error)
         process_rate = float(rospy.get_param("~process_rate", 5.0))
         if process_rate <= 0:
             raise ValueError("process_rate must be positive")
@@ -129,6 +135,7 @@ class VisionNode:
                         [pose.orientation.x, pose.orientation.y, pose.orientation.z,
                          pose.orientation.w],
                         self.camera_translation, self.camera_rpy,
+                        image_stamp=image_stamp.to_sec(),
                     )
                     current = {(d.kind, d.index): d for d in detections}
                 except (cv2.error, TypeError, ValueError) as error:
