@@ -95,8 +95,8 @@ scripts/selfcheck.py       集成自检（真实 ROS 传输，逐项 PASS/FAIL�
 launch/avoidance.launch    单独启动，全部参数暴露为 arg
 launch/selfcheck.launch    一键自检（avoidance_node + selfcheck，仅需 roscore）
 tests/test_apf_core.py     30 项核心单测
-tests/test_avoidance_node.py  41 项节点契约单测（ROS 桩，无 roscore）
-tests/test_selfcheck.py    22 项自检单测（判定函数 + mock 消息 + 投递 wiring）
+tests/test_avoidance_node.py  47 项节点契约单测（ROS 桩，无 roscore）
+tests/test_selfcheck.py    23 项自检单测（判定函数 + mock 消息 + 投递 wiring）
 tests/test_layout_regression.py  上游 100 布局 × 5 航线离线回归
 tests/ros_stubs.py         最小 ROS 桩
 ```
@@ -130,7 +130,8 @@ roslaunch planning_avoidance selfcheck.launch
 ```
 
 逐项验证并打印 PASS/FAIL：有效障碍绕行、有效空列表照常飞、valid=false 悬停、
-障碍超时悬停、SAFE_HOLD 保持、GATE_CROSS 低速。全部通过退出码 0，任一失败 1；
+障碍超时悬停、SAFE_HOLD 保持、GATE_CROSS 低速、**输入中断/恢复（#46：正常绕行→
+valid=false 悬停→恢复 valid=true 重新绕行）**。全部通过退出码 0，任一失败 1；
 结果日志写入 `/tmp/avoidance_selfcheck.log`（路径在输出末尾打印）。
 
 ### VM bag 回放（真实位姿链路，待 VM 执行）
@@ -188,11 +189,12 @@ bag 仅含原始 `/livox/lidar` 与位姿，**不含** `/pointcloud/obstacles`�
 本机（Windows，无 ROS）已跑通：
 
 - `test_apf_core.py`：**30 项通过**（引力/斥力/限幅/z 判定/切向/逃逸/墙/边界/20 组随机柱列）。
-- `test_avoidance_node.py`：**41 项通过**（valid 语义、四类输入、超时、锁存目标、
+- `test_avoidance_node.py`：**47 项通过**（valid 语义、四类输入、超时、锁存目标、
   低速、状态保持、type_mask、ENU 直发、边界夹取、**从不创建服务代理**，
-  以及 #13 精确阶段偏航冻结/近目标冻结/悬停锚定抗漂移）。
-- `test_selfcheck.py`：**22 项通过**（判定函数边界、mock 消息 center 字段/valid 语义、
-  桩投递 wiring 下三种输入真实驱动节点）。
+  #13 精确阶段偏航冻结/近目标冻结/悬停锚定抗漂移，
+  以及 #46 障碍输入中断→恢复→续航：invalid/超时/停发后恢复有效自动续航、斥力恢复）。
+- `test_selfcheck.py`：**23 项通过**（判定函数边界、mock 消息 center 字段/valid 语义、
+  桩投递 wiring 下三种输入真实驱动节点，及 #46 输入中断/恢复三段 wired 验证）。
 - `test_layout_regression.py`：上游 **100 布局 × 5 航线 = 500/500 通过**，
   柱面最小间距 **0.227 m**、墙面最小间距 **0.510 m**，平均用时 10.7 s。
 - 全部脚本 `ast.parse(feature_version=(3,8))` 通过；launch/package.xml XML 合法。

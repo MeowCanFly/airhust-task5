@@ -213,6 +213,27 @@ class TestWiredDelivery(unittest.TestCase):
         self._run("normal")
         self.assertEqual(ros_stubs.SERVICES, [])
 
+    def _phase(self, mode, n):
+        """只切换障碍模式并推进 n 拍，不重发目标/状态，隔离输入恢复因素。"""
+        self.sc.obs_mode = mode
+        self.sc.samples = []
+        for _ in range(n):
+            ros_stubs.advance(0.05)
+            ros_stubs.tick_timers()
+        return self.sc.samples
+
+    def test_input_recovery(self):
+        # #46：正常绕行 → valid=false 悬停 → 恢复 valid=true 重新绕行
+        s1 = self._run("normal", n=70)
+        ok1, d1 = sc.check_detour(s1)
+        self.assertTrue(ok1, d1)
+        s2 = self._phase("invalid", n=40)
+        ok2, d2 = sc.check_hover(s2, warmup=0.3)
+        self.assertTrue(ok2, d2)
+        s3 = self._phase("normal", n=70)        # 仅障碍恢复，未重发目标
+        ok3, d3 = sc.check_detour(s3)
+        self.assertTrue(ok3, d3)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
