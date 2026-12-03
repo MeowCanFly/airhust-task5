@@ -9,9 +9,6 @@ from qr_geometry import OPTICAL_TO_CAMERA, quaternion_to_matrix, rpy_to_matrix
 from .ring_feet import fit_ring_feet
 
 
-RING_CENTER_HEIGHT = 1.2
-
-
 @dataclass(frozen=True)
 class PassageDetection:
     kind: str
@@ -53,7 +50,7 @@ class PassageDetector:
         self.gate_centers = [np.array([(x, y, gate_center_height)
                                        for x in xs for y in (-0.5, -1.5, -2.5)])
                              for xs in (gate1_x, gate2_x)]
-        self.ring_centers = np.array([(x, y, RING_CENTER_HEIGHT)
+        self.ring_centers = np.array([(x, y, 1.2)
                                       for x in np.linspace(-1.15, 1.65, 71)
                                       for y in np.linspace(-5.45, -3.55, 51)])
         xy = self.ring_centers[:, :2] + self.offset[:2]
@@ -108,7 +105,8 @@ class PassageDetector:
                                      self.offset[2], self.ring_bounds)
                 if feet is not None:
                     (x, y), confidence = feet
-                    center = (float(x), float(y), RING_CENTER_HEIGHT + self.offset[2])
+                    height = self.ring_centers[0, 2] + self.offset[2]
+                    center = (float(x), float(y), float(height))
                     detections.append(PassageDetection("ring", 1, center, confidence))
         return detections
 
