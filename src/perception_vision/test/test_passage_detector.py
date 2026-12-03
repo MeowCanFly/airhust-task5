@@ -1,6 +1,7 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -47,6 +48,34 @@ class PassageDetectorTest(unittest.TestCase):
         self.assertAlmostEqual(x, 11.5, delta=0.10)
         self.assertAlmostEqual(y, 2.5)
         self.assertAlmostEqual(z, 1.0)
+
+    def test_gate2_approach_retry_requires_distinct_recent_images(self):
+        detector = PassageDetector()
+        frame = np.zeros((16, 16, 3), dtype=np.uint8)
+        intrinsics = [385, 0, 8, 0, 385, 8, 0, 0, 1]
+        gate1, low_gate2 = [np.zeros(len(centers)) for centers in detector.gate_centers]
+        visible_gate2 = low_gate2.copy()
+        visible_gate2[len(visible_gate2) // 2] = 0.75
+
+        def detect(stamp, x=10.3, *, retry=True, already_visible=False):
+            scores = [gate1, visible_gate2 if already_visible else low_gate2]
+            if retry:
+                scores.append(visible_gate2)
+            with patch.object(detector, "gate_scores", side_effect=scores) as scorer:
+                targets = detector.detect(frame, intrinsics, [x, 2.5, 2.0],
+                                          [0, 0, 0, 1], [0, 0, -0.1], [0, np.pi / 2, 0],
+                                          image_stamp=stamp)
+            self.assertEqual(scorer.call_count, len(scores))
+            return next((g for g in targets if (g.kind, g.index) == ("gate", 2)), None)
+
+        self.assertIsNone(detect(10.0))
+        self.assertIsNone(detect(10.0))
+        self.assertIsNone(detect(10.6))
+        self.assertEqual(detect(10.8).center, (11.5, 2.5, 1.0))
+        self.assertIsNotNone(detect(11.0, retry=False, already_visible=True))
+        self.assertIsNone(detect(11.2))
+        self.assertIsNone(detect(11.4, x=10.65, retry=False))
+        self.assertIsNone(detect(11.6))
 
     def test_middle_gate_uses_distinct_approach_images_and_current_corners(self):
         for index, gate_x in ((1, 9.02), (2, 11.50)):
