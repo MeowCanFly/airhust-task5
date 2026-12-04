@@ -18,6 +18,29 @@ class PassageDetectorTest(unittest.TestCase):
         distances = np.array([[1.0, 4.0, np.inf], [1.0, np.inf, np.inf], [np.inf] * 3])
         np.testing.assert_allclose(visible_mean(distances > 3, distances, 2), [0.5, 0.0, 0.0])
 
+    def test_clipped_middle_template_still_requires_both_walls(self):
+        detector = PassageDetector()
+        centers = np.array([[9.0, lane, 1.0] for lane in (3.5, 2.5, 1.5)])
+        camera = np.array([7.8, 2.5, 2.1])
+
+        def projection(visible_negative_wall):
+            def sample(points):
+                distances = np.full(points.shape[:-1], np.inf)
+                if points.shape[1] == 72:
+                    distances[:, :5] = 0.0
+                    distances[:, 36:36 + visible_negative_wall] = 0.0
+                    distances[:, 24:36] = 20.0
+                    distances[:, 60:72] = 20.0
+                return distances
+            return sample
+
+        np.testing.assert_array_equal(detector.gate_scores(centers, camera, projection(5)), [0, 0, 0])
+        for visible_negative_wall, expected in ((5, [0, 1, 0]), (4, [0, 0, 0])):
+            with self.subTest(visible_negative_wall=visible_negative_wall):
+                scores = detector.gate_scores(centers, camera, projection(visible_negative_wall),
+                                              middle_wall_minimum=5)
+                np.testing.assert_array_equal(scores, expected)
+
     def test_black_half_frame_cannot_supply_a_wall_edge_or_clear_gap(self):
         frame = np.full((48, 64), 120, dtype=np.uint8)
         frame[:, :32] = 0
@@ -60,7 +83,7 @@ class PassageDetectorTest(unittest.TestCase):
             with self.subTest(lane=lane):
                 detector = PassageDetector()
 
-                def score(centers, *_):
+                def score(centers, *_, **_options):
                     return 0.80 * (np.isclose(centers[:, 0], 8.60) & np.isclose(centers[:, 1], lane))
 
                 with patch.object(detector, "gate_scores", side_effect=score):
@@ -255,7 +278,7 @@ class PassageDetectorTest(unittest.TestCase):
         gray = wall_image(position)
 
         def detect(current_x, stamp, image=gray, camera=position):
-            def score(centers, *_):
+            def score(centers, *_, **_options):
                 return 0.75 * (np.isclose(centers[:, 0], current_x) & np.isclose(centers[:, 1], 2.5))
 
             detector.gate_scores = score
