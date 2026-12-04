@@ -2,6 +2,24 @@
 
 AirHust 2026 梯队任务第五关。四人小队协作完成无人机综合任务（穿门/穿环、二维码与图片识别、点云避障）。
 任务规则与评分标准见 [第五关任务书](docs/第五关任务书.pdf)，原始关卡说明见 [upstream-README](docs/upstream-README.md)。
+全部交付与答辩文档入口见 [docs/README.md](docs/README.md)。
+
+## 当前验收状态
+
+最终候选 `cdda418` 已在标准 Noetic VM 完成：
+
+- 全工作区 `catkin_make` 通过，`catkin_make run_tests` 为 **258 tests，0 errors/failures/skips**。
+- seed 42、7、2026 三轮均从 `INIT` 到 `DONE`；二维码依次为
+  `doubao`、`qianwen`、`pangu`。
+- 三轮对应图片落点误差约 **0.145、0.221、0.117 m**。
+- Gazebo 真值离线几何复核的柱体最小净空约 **0.597、0.703、0.677 m**，
+  门墙碰撞采样均为 **0**。
+
+详细 LAYOUT、状态序列、证据目录和限制见
+[最终验收报告](docs/final-acceptance.md)、
+[提交评测就绪度](docs/evaluation-readiness.md) 与
+[集成验证记录](src/mission_control/docs/validation.md)。
+“门 + 环”双项加分流程仍明确未启用，基础主线不依赖该项。
 
 ## 目录结构
 
@@ -46,7 +64,10 @@ source devel/setup.bash --extend
 # 只跑地图仿真，headless 模式已验证
 roslaunch airhust_complete_mission mission.launch gui:=false interactive:=false
 
-# 跑完整任务（地图 + 各功能节点，节点在 bringup.launch 中接入）
+# 跑完整任务（地图 + 各功能节点）
+# 省略 seed 时每次自动选择新布局；显式传 seed 时布局可复现
+# SSH headless 环境若相机无图像，先确认标准 VM 的图形会话可用并 export DISPLAY=:0
+roslaunch mission_control bringup.launch gui:=false
 roslaunch mission_control bringup.launch seed:=42 gui:=false
 ```
 

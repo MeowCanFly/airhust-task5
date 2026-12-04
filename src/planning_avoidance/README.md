@@ -47,7 +47,8 @@ mavros 1.20.1 setpoint_raw.cpp）；节点**不做预转换**，否则双重转�
 | 近邻记忆过期后的 `valid=true` 空列表 | 恢复契约的正常空结果语义，照常飞 |
 | 其他阶段障碍失效 | 忽略柱子内容（墙体/边界仍生效），不悬停 |
 | GATE_CROSS / RING_CROSS（可配） | 低速 `~low_v_max`（默认 0.3 m/s） |
-| GATE_ALIGN/GATE_CROSS/RING_ALIGN/RING_CROSS（`~precise_yaw_states`） | **偏航冻结**为进入该状态时的航向，不追方位角（#13：避免转机头致门/环失锁） |
+| GATE_ALIGN/RING_ALIGN（`~precise_yaw_states`） | **偏航冻结**为进入该状态时的航向，不追方位角（#13：避免转机头致门/环失锁） |
+| GATE_CROSS/RING_CROSS（`~cross_yaw_states`） | 视觉对齐提交后机头固定 `~cross_yaw=0`，与门环 map `+x` 轴一致，减小斜机身擦墙 |
 | GATE_ALIGN / RING_ALIGN 到达观测点 | XY/z 锚定不动，围绕冻结航向做有界三角偏航扫描，提供物理视野（#13/#47） |
 | 扫描中 goal 改变 / 离开 reached / 状态切换 / 安全保持 | 立即停止扫描；Goal 更新且仍处于 reached 时，须先离开 reached 才允许新扫描 |
 | 导航近目标（水平距离 < `~yaw_freeze_dist`） | 偏航保持当前航向（方位角对小位移敏感，会摆出大角度） |
@@ -200,6 +201,8 @@ bag 仅含原始 `/livox/lidar` 与位姿，**不含** `/pointcloud/obstacles`�
 | ~low_v_max | 0.3 | 低速状态上限 |
 | ~low_speed_states | GATE_CROSS,RING_CROSS | 逗号分隔 |
 | ~precise_yaw_states | GATE_ALIGN,GATE_CROSS,RING_ALIGN,RING_CROSS | 偏航冻结状态（#13），逗号分隔 |
+| ~cross_yaw_states | GATE_CROSS,RING_CROSS | 使用固定通过轴航向的状态 |
+| ~cross_yaw | 0.0 | 门/环精确穿越机头航向，默认沿 map `+x` |
 | ~yaw_freeze_dist | 0.6 | 导航近目标偏航冻结距离 m |
 | ~align_yaw_scan_limit_deg | 60 | 观测点偏航扫描半幅；0 关闭，最大 180 |
 | ~align_yaw_scan_rate_deg | 20 | 扫描三角轨迹角速度，度/秒；0 关闭 |
@@ -280,9 +283,8 @@ PX4 OFFBOARD 时序、seed 42 整机复飞——需在标准 VM 按上文命令�
 3. 门/环结构不建模，精确通过依赖 mission_control 的目标与低速状态。
 4. 只处理圆柱障碍（契约 §3.1），动态障碍不在 v1 范围。
 5. 平面运动假设：从位姿四元数直接取 yaw（RP 很小）；大姿态机动下需改用 tf。
-6. 精确阶段默认冻结进入时航向；只有 GATE_ALIGN / RING_ALIGN 的 reached 观测点
-   会执行可配置扫描。GATE_CROSS / RING_CROSS 仍需 mission_control 切换状态后
-   再执行航向变化。
+6. ALIGN 阶段默认冻结进入时航向；CROSS 阶段在对齐提交后固定沿 map `+x`
+   的 `~cross_yaw=0`。门环几何若改为非 `+x` 轴，必须同步接口和该参数。
 7. 近邻记忆默认 0.35 s，只覆盖 CROSS_OBSTACLES 的短时漏检；它不是永久障碍地图。
    记忆过期后的有效空列表仍按契约视为正常结果，持续近距离漏检需由感知链路修复。
 8. 近距安全层用 `body_half_width` 的径向圆包络，未建模机体朝向相关的矩形对角；
