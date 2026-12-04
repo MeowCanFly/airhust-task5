@@ -249,7 +249,7 @@ class PassageDetectorTest(unittest.TestCase):
 
                 with patch.object(detector, "gate_scores", side_effect=scores) as scorer, \
                         patch.object(detector, "_gate_gap_has_wall", return_value=gap_blocked):
-                    targets = detector.detect(frame, intrinsics, [10.75, 2.5, 2.0],
+                    targets = detector.detect(frame, intrinsics, [10.75, 2.5, 2.8],
                                               [0, 0, 0, 1], [0, 0, -0.1], [0, np.pi / 2, 0],
                                               image_stamp=10.0)
                 self.assertEqual(scorer.call_count, len(scores))
@@ -280,6 +280,31 @@ class PassageDetectorTest(unittest.TestCase):
             self.assertEqual(gate2(10.2), [])
             self.assertEqual(gate2(10.4, z=1.50), [])
             self.assertEqual(gate2(10.6, x=11.20), [])
+
+    def test_gate2_observation_yaw_retry_requires_two_current_images(self):
+        detector = PassageDetector()
+        frame = np.full((32, 32, 3), 120, dtype=np.uint8)
+        frame[:, 16:] = 230
+        intrinsics = [385, 0, 16, 0, 385, 16, 0, 0, 1]
+        center = (11.5, 2.5, 1.0)
+        candidates = detector.gate_centers[1] + detector.offset
+        best = int(np.argmin(np.linalg.norm(candidates - center, axis=1)))
+        scores = np.zeros(len(candidates))
+        scores[best] = 0.80
+
+        def gate2(stamp, image=frame):
+            targets = detector.detect(image, intrinsics, [10.75, 2.5, 2.15], [0, 0, 0, 1],
+                                      [0, 0, -0.1], [0, np.pi / 2, 0], image_stamp=stamp)
+            return [g.center for g in targets if (g.kind, g.index) == ("gate", 2)]
+
+        with patch.object(detector, "gate_scores", side_effect=lambda centers, *_: np.zeros(len(centers))), \
+                patch.object(detector, "_retry_gate2_attitude", return_value=(scores, best, .20)) as retry:
+            self.assertEqual(gate2(10.0), [])
+            self.assertEqual(gate2(10.2), [center])
+            self.assertEqual(gate2(10.2), [])
+            self.assertEqual(gate2(10.4, np.zeros_like(frame)), [])
+            self.assertEqual(gate2(10.6), [])
+            self.assertEqual(retry.call_count, 3)
 
     def test_gate2_front_limit_refines_only_with_unambiguous_same_lane(self):
         detector = PassageDetector()
