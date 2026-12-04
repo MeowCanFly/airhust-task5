@@ -193,7 +193,7 @@ class StateMachineTest(unittest.TestCase):
         )
         for name, pose, vision_fresh, obstacles_valid, offboard, crossed in cases:
             with self.subTest(name=name):
-                alignment = (10.7, -1.5, 1.0)
+                alignment = (10.7, -1.5, 1.6)
                 machine = focused_machine(
                     States.GATE_ALIGN, initial_pose=alignment
                 )
@@ -326,10 +326,10 @@ class StateMachineTest(unittest.TestCase):
             machine.add_passage_targets(passage(now, index=2))
             update(machine, now)
         self.assertTrue(machine.gate2_alignment_locked)
-        self.assertEqual(machine.goal, Goal(10.7, -1.5, 1.0))
+        self.assertEqual(machine.goal, Goal(10.7, -1.5, 1.6))
 
         now += 0.1
-        common_inputs(machine, now, pose=(10.7, -1.5, 1.0))
+        common_inputs(machine, now, pose=(10.7, -1.5, 1.6))
         machine.add_passage_targets(passage(now, index=2))
         update(machine, now)
         self.assertEqual(machine.state, States.GATE_CROSS)
@@ -618,15 +618,15 @@ class StateMachineTest(unittest.TestCase):
         update(machine, 10.8)
         self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.6))
 
-    def test_gate1_align_height_does_not_change_gate2_or_ring(self):
-        machine = focused_machine(States.GATE_ALIGN, initial_pose=(10.7, -1.5, 1.0))
+    def test_gate_align_heights_do_not_change_ring(self):
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(10.7, -1.5, 1.6))
         machine.current_passage_index = 2
         machine.gate2_alignment_locked = True
         machine._transition(States.GATE_ALIGN, 10.0, "test gate 2 setup")
         machine.add_passage_targets(passage(10.1, index=2, visible=True))
-        common_inputs(machine, 10.1, pose=(10.7, -1.5, 1.0))
+        common_inputs(machine, 10.1, pose=(10.7, -1.5, 1.6))
         update(machine, 10.1)
-        self.assertEqual(machine.goal, Goal(10.7, -1.5, 1.0))
+        self.assertEqual(machine.goal, Goal(10.7, -1.5, 1.6))
 
         ring = focused_machine(
             States.RING_ALIGN, passage_mode="ring", initial_pose=(8.0, -4.5, 1.2)
@@ -671,7 +671,7 @@ class StateMachineTest(unittest.TestCase):
         machine.add_passage_targets(passage(10.3, index=2, visible=True))
         update(machine, 10.3)
         self.assertTrue(machine.gate2_alignment_locked)
-        self.assertEqual(machine.goal, Goal(10.7, -1.5, 1.0))
+        self.assertEqual(machine.goal, Goal(10.7, -1.5, 1.6))
 
     def test_gate2_observation_holds_when_target_is_missing_at_point(self):
         observation = (10.48, 2.5, 2.28)

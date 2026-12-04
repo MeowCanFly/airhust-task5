@@ -106,6 +106,7 @@ class MissionConfig:
     gate2_observe_x: float = 10.48
     gate2_observe_y: float = 2.5
     gate2_observe_z: float = 2.28
+    gate2_align_z: float = 1.6
     gate2_visible_cycles: int = 3
     pad_search_dwell: float = 1.0
     land_ground_z: float = 0.15
@@ -593,6 +594,9 @@ class MissionStateMachine(object):
         if (self.config.passage_mode == "gate"
                 and self.current_passage_index == 1):
             align_z = self.config.gate1_align_z
+        elif (self.config.passage_mode == "gate"
+                and self.current_passage_index == 2):
+            align_z = self.config.gate2_align_z
         goal = Goal(
             target.x - self.config.passage_align_distance,
             target.y,
