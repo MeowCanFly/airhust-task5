@@ -140,6 +140,41 @@ class TestVelocity(unittest.TestCase):
         self.assertTrue(math.isfinite(cmd.vx))
 
 
+class TestNearRangeSafety(unittest.TestCase):
+    """#80：近距柱体必须进入制动安全层，不能只靠 APF 参数碰巧减速。"""
+
+    def test_pillar_at_03m_center_distance_brakes(self):
+        # 半径 0.1 m，中心距 0.3 m：柱面仅 0.2 m，已进入 iris 碰撞包络。
+        ob = Obstacle(0.3, 0.0, 0.0, 0.1, 1.5)
+        cmd = ApfController().step((0.0, 0.0, 1.2), (5.0, 0.0, 1.2),
+                                   [ob], 1.0 / 30.0)
+        self.assertLessEqual(math.hypot(cmd.vx, cmd.vy), 0.15 + 1e-9)
+        self.assertLessEqual(cmd.vx, 0.0)  # 无障碍时应为 +0.8 m/s
+
+    def test_center_inside_collision_envelope_never_moves_inward(self):
+        ob = Obstacle(0.05, 0.0, 0.0, 0.1, 1.5)
+        cmd = ApfController().step((0.0, 0.0, 1.2), (5.0, 0.0, 1.2),
+                                   [ob], 1.0 / 30.0)
+        inward_speed = -cmd.vx
+        self.assertLessEqual(inward_speed, 0.0)
+        self.assertAlmostEqual(math.hypot(cmd.vx, cmd.vy), 0.0, places=9)
+
+    def test_radius_changes_surface_clearance(self):
+        # 同一中心距下，粗柱的柱面更近，必须比细柱更早进入硬制动。
+        goal = (5.0, 0.0, 1.2)
+        pos = (0.0, 0.0, 1.2)
+        wide = Obstacle(0.6, 0.0, 0.0, 0.3, 1.5)
+        narrow = Obstacle(0.6, 0.0, 0.0, 0.01, 1.5)
+        wide_cmd = ApfController().step(pos, goal, [wide], 1.0 / 30.0)
+        narrow_cmd = ApfController().step(pos, goal, [narrow], 1.0 / 30.0)
+        self.assertLessEqual(
+            math.hypot(wide_cmd.vx, wide_cmd.vy), 0.15 + 1e-9)
+        self.assertLessEqual(wide_cmd.vx, 0.0)
+        self.assertGreater(
+            math.hypot(narrow_cmd.vx, narrow_cmd.vy),
+            math.hypot(wide_cmd.vx, wide_cmd.vy) + 1e-9)
+
+
 class TestTangential(unittest.TestCase):
 
     def test_side_pillar_not_deflected(self):

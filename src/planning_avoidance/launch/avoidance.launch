@@ -45,6 +45,14 @@
     <arg name="wall_slide_gain" default="1.2"/>
     <arg name="reach_tol" default="0.25"/>
     <arg name="reach_tol_z" default="0.10"/>
+    <!-- #80 近距安全层：净距=柱心距-radius-body_half_width；
+         0.10~0.65 m 线性限速，<=0.10 m 删除朝柱分量并限制到 0.15 m/s；
+         中心距<0.15 m 零水平速度。memory 只覆盖 CROSS_OBSTACLES。 -->
+    <arg name="body_half_width" default="0.235"/>
+    <arg name="near_stop_surface" default="0.10"/>
+    <arg name="near_slow_surface" default="0.65"/>
+    <arg name="near_stop_speed" default="0.15"/>
+    <arg name="near_obstacle_memory" default="0.35"/>
     <arg name="stuck_time" default="3.0"/>
     <arg name="escape_time" default="1.5"/>
 
@@ -84,6 +92,11 @@
         <param name="wall_slide_gain" value="$(arg wall_slide_gain)"/>
         <param name="reach_tol" value="$(arg reach_tol)"/>
         <param name="reach_tol_z" value="$(arg reach_tol_z)"/>
+        <param name="body_half_width" value="$(arg body_half_width)"/>
+        <param name="near_stop_surface" value="$(arg near_stop_surface)"/>
+        <param name="near_slow_surface" value="$(arg near_slow_surface)"/>
+        <param name="near_stop_speed" value="$(arg near_stop_speed)"/>
+        <param name="near_obstacle_memory" value="$(arg near_obstacle_memory)"/>
         <param name="stuck_time" value="$(arg stuck_time)"/>
         <param name="escape_time" value="$(arg escape_time)"/>
     </node>
