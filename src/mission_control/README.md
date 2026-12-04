@@ -58,6 +58,9 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
 - 两道门都会在对齐到位时保存门中心。穿越中门已离画后，若 MAVROS 位姿确认机体
   越过门中心、横向和高度误差在既有容差内，同时障碍和 passage 输入仍新鲜有效，
   第一道门切到 gate/2，第二道门切到 `QR_INSPECT`。仅横移越过门平面还不能触发交接。
+- 门尚未锁定时，完整 XYZ 到达观测点后允许短暂 `visible=false` 原地等待，避障可执行
+  有界偏航扫描。页面位置不变化，连续无目标超过 `gate_observation_search_timeout`
+  后进入 `SAFE_HOLD`；未到观测点前失锁仍立即停止。
 - 门环不可见、输入超时或消息无效时撤下穿越目标并进入 `SAFE_HOLD`；恢复穿越必须使用新的有效可见目标。
 - QR 必须在二维码上方以不同图像时间戳连续出现 3 个有效周期；空数组会中断连续计数，但属于正常输入。
 - `PAD_SEARCH` 依次访问三个候选点，只有 `pad:<QR类别>` 能进入 `PAD_APPROACH`。
@@ -87,6 +90,7 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
 | `gate2_align_z` (1.60 m) | 第二门观测点降到 2.28 m 后先在 1.60 m 对齐；穿越段仍使用视觉目标 z=1.00 m |
 | `gate1_visible_cycles` (3) | 首门精确对齐与 SAFE_HOLD 恢复的连续可见帧数；仅计不同时间戳，避免短暂可见引起抖动 |
 | `gate2_visible_cycles` (3) | 第二门观测点到位后的连续可见帧数；只计不同时间戳 |
+| `gate_observation_search_timeout` (20.0 s) | 到观测点后允许原地偏航搜索的最长连续无目标时间 |
 | `avoidance_max_z` (2.3 m) | bringup 覆盖避障既有 `max_z`，使 2.2 m 观测高度可达；不改变门中心穿越目标高度 |
 | `low_speed_states` (GATE_CROSS,RING_CROSS) | bringup 透传给避障同名 launch arg；默认与避障包一致，不改变任何状态的限速。实飞对照可用 `low_speed_states:=GATE_ALIGN,GATE_CROSS,RING_CROSS` 把首门对齐段纳入 0.30 m/s 限速（#11 避障/视觉取证），属 launch 级试验参数，不改避障源码或阈值 |
 | `pad_search_dwell` (1.0 s) | 每个候选点至少等待若干个 5 Hz 识别周期 |
