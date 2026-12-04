@@ -108,6 +108,7 @@ class MissionConfig:
     gate2_observe_z: float = 2.28
     gate2_align_z: float = 1.6
     gate2_visible_cycles: int = 3
+    gate_observation_search_timeout: float = 20.0
     pad_search_dwell: float = 1.0
     pad_match_tolerance: float = 0.8
     land_ground_z: float = 0.15
@@ -278,6 +279,7 @@ class MissionStateMachine(object):
         self.passage_visible_stamp = None
         self.gate1_alignment_locked = False
         self.gate2_alignment_locked = False
+        self.gate_observation_since = None
         self.gate_cross_center = None  # type: Optional[Goal]
 
         # Recovery and MAVROS service bookkeeping.
@@ -551,20 +553,39 @@ class MissionStateMachine(object):
         """Track the current visible gate/ring and approach its alignment pose."""
         observation_pending = self._gate_observation_pending()
         observation_goal = self._gate_observation_goal()
+        observation_search = (
+            observation_goal is not None
+            and not self._gate_observation_locked()
+        )
+        waiting_at_observation = observation_search and not observation_pending
         target = self._current_passage_target(
-            now, allow_untracked=observation_pending
+            now,
+            allow_untracked=observation_search,
+            allow_unstable=waiting_at_observation,
         )
         if target is None:
-            if observation_pending and self.state == States.GATE_ALIGN:
+            if observation_search and self.state == States.GATE_ALIGN:
                 self._set_goal(observation_goal)
                 if not self._at_goal():
+                    self.gate_observation_since = None
+                    return
+                if self.gate_observation_since is None:
+                    self.gate_observation_since = now
+                    self.logs.append((
+                        "info",
+                        "Gate %d observing from hold point"
+                        % self.current_passage_index,
+                    ))
+                if (now - self.gate_observation_since
+                        <= self.config.gate_observation_search_timeout):
                     return
                 self._enter_safe_hold(
-                    "Gate %d is not tracked at the observation point"
+                    "Gate %d observation search timed out at the hold point"
                     % self.current_passage_index,
                     now,
                 )
             return
+        self.gate_observation_since = None
         if observation_goal is not None:
             if observation_pending:
                 self._set_goal(observation_goal)
@@ -702,6 +723,13 @@ class MissionStateMachine(object):
         # Once locked, the per-gate alignment flag suppresses this entirely.
         return True
 
+    def _gate_observation_locked(self):
+        if self.current_passage_index == 1:
+            return self.gate1_alignment_locked
+        if self.current_passage_index == 2:
+            return self.gate2_alignment_locked
+        return False
+
     def _track_passage_visibility(self, sample, now):
         if not sample.valid or not self._fresh(sample.stamp, now, self.config.passage_timeout):
             self._reset_passage_visibility()
@@ -728,7 +756,8 @@ class MissionStateMachine(object):
         self.passage_visible_count = 0
         self.passage_visible_stamp = None
 
-    def _current_passage_target(self, now, allow_untracked=False):
+    def _current_passage_target(self, now, allow_untracked=False,
+                                allow_unstable=False):
         sample = self.latest_passage
         if sample is None:
             if now - self.state_since > self.config.passage_timeout:
@@ -755,6 +784,8 @@ class MissionStateMachine(object):
             return None
         target = matches[0]
         if not target.visible:
+            if allow_unstable:
+                return None
             self._enter_safe_hold(
                 "Current passage %s/%d is not visible"
                 % (kind, self.current_passage_index), now,
@@ -1032,6 +1063,8 @@ class MissionStateMachine(object):
         """The single entry point for changing state and its initial goal."""
         if new_state not in States.ALL:
             raise ValueError("Unregistered mission state: %s" % new_state)
+        if new_state != States.GATE_ALIGN:
+            self.gate_observation_since = None
         old_state = self.state
         if not (old_state == States.SAFE_HOLD and new_state == States.GATE_ALIGN):
             self._reset_passage_visibility()
