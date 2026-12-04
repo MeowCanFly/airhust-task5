@@ -16,6 +16,14 @@ jobs:
         with:
           path: ws
 
+      - name: Restore APT package cache
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/apt/archives
+          key: apt-noetic-${{ runner.os }}-${{ hashFiles('ws/src/**/package.xml', 'ws/.github/ci/livox_ros_driver2/package.xml') }}
+          restore-keys: |
+            apt-noetic-${{ runner.os }}-
+
       - name: Install dependencies
         working-directory: ws
         run: |
