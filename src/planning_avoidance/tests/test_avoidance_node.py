@@ -572,6 +572,152 @@ class TestIssue13YawAndHoverAnchor(unittest.TestCase):
         self.assertIsNone(node._hover_anchor)
 
 
+class TestObservationYawScan(unittest.TestCase):
+    """#13/#47：只在门/环观测点悬停时做有界偏航搜索。"""
+
+    def _start_scan(self, state="GATE_ALIGN"):
+        node = make_node({
+            "~align_yaw_scan_limit_deg": 5.0,
+            "~align_yaw_scan_rate_deg": 20.0,
+        })
+        feed_pose(7.0, 0.0, 1.2, yaw=0.0)
+        feed_state(state)
+        feed_goal(7.0, 0.0, 1.2)
+        feed_obstacles()
+        tick()
+        return node
+
+    def _advance_scan(self, steps):
+        angles = []
+        for _ in range(steps):
+            feed_pose(7.0, 0.0, 1.2, yaw=0.0)
+            tick()
+            angles.append(math.degrees(last_sp().yaw))
+        return angles
+
+    def test_positive_scan_sequence_holds_position(self):
+        node = self._start_scan()
+        self.assertTrue(node._observation_scan_active)
+        self.assertAlmostEqual(math.degrees(last_sp().yaw), 0.0, places=6)
+
+        angles = self._advance_scan(5)
+        for actual, expected in zip(angles, (1.0, 2.0, 3.0, 4.0, 5.0)):
+            self.assertAlmostEqual(actual, expected, places=6)
+
+        sp = last_sp()
+        self.assertAlmostEqual(sp.position.x, 7.0, places=6)
+        self.assertAlmostEqual(sp.position.y, 0.0, places=6)
+        self.assertAlmostEqual(sp.position.z, 1.2, places=6)
+        self.assertEqual((sp.velocity.x, sp.velocity.y, sp.velocity.z),
+                         (0.0, 0.0, 0.0))
+
+    def test_default_angle_sequence_is_60deg_at_20deg_per_second(self):
+        node = make_node()
+        feed_pose(7.0, 0.0, 1.2, yaw=0.0)
+        feed_state("GATE_ALIGN")
+        feed_goal(7.0, 0.0, 1.2)
+        feed_obstacles()
+        tick()
+        self.assertAlmostEqual(math.degrees(last_sp().yaw), 0.0, places=6)
+
+        angles = []
+        for _ in range(8):
+            feed_pose(7.0, 0.0, 1.2, yaw=0.0)
+            feed_state("GATE_ALIGN")
+            tick(dt=0.5)
+            angles.append(math.degrees(last_sp().yaw))
+        expected = (10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 50.0, 40.0)
+        for actual, target in zip(angles, expected):
+            self.assertAlmostEqual(actual, target, places=6)
+        self.assertTrue(node._observation_scan_active)
+
+    def test_scan_reverses_at_both_bounds(self):
+        node = self._start_scan()
+        angles = self._advance_scan(16)
+        self.assertAlmostEqual(max(angles), 5.0, places=6)
+        self.assertAlmostEqual(min(angles), -5.0, places=6)
+        self.assertAlmostEqual(angles[4], 5.0, places=6)   # 第 5 步到正边界
+        self.assertAlmostEqual(angles[8], 1.0, places=6)   # 已反向
+        self.assertAlmostEqual(angles[14], -5.0, places=6)  # 负边界
+        self.assertAlmostEqual(angles[15], -4.0, places=6)  # 负边界后反向
+        self.assertTrue(node._observation_scan_active)
+
+    def test_ring_align_scans(self):
+        node = self._start_scan("RING_ALIGN")
+        self.assertTrue(node._observation_scan_active)
+        self.assertAlmostEqual(math.degrees(last_sp().yaw), 0.0, places=6)
+
+    def test_no_scan_before_reached_or_in_cross_state(self):
+        node = make_node({
+            "~align_yaw_scan_limit_deg": 5.0,
+            "~align_yaw_scan_rate_deg": 20.0,
+        })
+        feed_pose(0.0, 0.0, 1.2)
+        feed_state("GATE_ALIGN")
+        feed_goal(7.0, 0.0, 1.2)
+        feed_obstacles()
+        tick()
+        self.assertFalse(node._observation_scan_active)
+
+        node = self._start_scan("GATE_CROSS")
+        self.assertFalse(node._observation_scan_active)
+
+    def test_state_change_stops_scan_immediately(self):
+        node = self._start_scan()
+        self._advance_scan(2)
+        self.assertTrue(node._observation_scan_active)
+
+        feed_state("GATE_CROSS")
+        tick()
+        self.assertFalse(node._observation_scan_active)
+        self.assertAlmostEqual(last_sp().yaw, 0.0, places=6)
+
+    def test_goal_update_stops_scan_until_leaving_reached(self):
+        node = self._start_scan()
+        self._advance_scan(2)
+
+        feed_goal(7.1, 0.0, 1.2)
+        self.assertFalse(node._observation_scan_active)
+        feed_pose(7.0, 0.0, 1.2, yaw=0.0)
+        tick()
+        self.assertFalse(node._observation_scan_active)
+        self.assertAlmostEqual(last_sp().yaw, 0.0, places=6)
+
+        # New goal 仍在到点容差内，也不能立即重启旧扫描。
+        feed_pose(7.2, 0.0, 1.2, yaw=0.0)
+        tick()
+        self.assertFalse(node._observation_scan_active)
+
+        # 真正离开 reached 后，下一次到达才允许新的扫描。
+        feed_pose(7.5, 0.0, 1.2, yaw=0.0)
+        tick()
+        self.assertFalse(node._observation_scan_active)
+        feed_pose(7.1, 0.0, 1.2, yaw=0.0)
+        tick()
+        self.assertTrue(node._observation_scan_active)
+
+    def test_safe_hold_stops_scan(self):
+        node = self._start_scan()
+        self._advance_scan(2)
+        feed_state("SAFE_HOLD")
+        tick()
+        self.assertFalse(node._observation_scan_active)
+        self.assertEqual((last_sp().velocity.x, last_sp().velocity.y),
+                         (0.0, 0.0))
+
+    def test_no_goal_never_scans(self):
+        node = make_node({
+            "~align_yaw_scan_limit_deg": 5.0,
+            "~align_yaw_scan_rate_deg": 20.0,
+        })
+        feed_pose(7.0, 0.0, 1.2)
+        feed_state("GATE_ALIGN")
+        tick()
+        self.assertFalse(node._observation_scan_active)
+        self.assertEqual((last_sp().velocity.x, last_sp().velocity.y),
+                         (0.0, 0.0))
+
+
 class TestIssue80NearRangeSafety(unittest.TestCase):
     """#80：近距制动与单帧有效空列表短时记忆。"""
 

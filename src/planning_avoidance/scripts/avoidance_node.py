@@ -27,6 +27,8 @@
     近邻后只在 ~near_obstacle_memory 内做本包内部控制安全记忆。
   - /mission/goal 锁存，不因发布时间旧而失效，只有新目标才替换。
   - GATE_CROSS / RING_CROSS 等精确通过状态降速（~low_speed_states）。
+  - 只在 GATE_ALIGN / RING_ALIGN 的观测点 reached 后做有界偏航扫描；
+    新目标、离开 reached、状态切换或安全保持会立即停止扫描。
 """
 
 import math
@@ -65,6 +67,9 @@ KNOWN_STATES = frozenset([
 HOLD_STATES = frozenset(["SAFE_HOLD", "ABORT", "DONE", "LAND"])
 # 只有该阶段强制要求障碍数据新鲜且 valid
 OBSTACLE_REQUIRED_STATES = frozenset(["CROSS_OBSTACLES"])
+# 只有这两个对准状态在观测点 reached 时允许做有界偏航搜索。
+# GATE_CROSS/RING_CROSS 必须继续严格冻结航向，避免穿越中扫动导致失锁。
+OBSERVATION_SCAN_STATES = frozenset(["GATE_ALIGN", "RING_ALIGN"])
 
 DEFAULT_OBSTACLES_TOPIC = "/pointcloud/obstacles"
 DEFAULT_GOAL_TOPIC = "/mission/goal"
@@ -208,6 +213,25 @@ class AvoidanceNode(object):
         # 导航中距目标水平距离小于该值时冻结偏航为当前航向：
         # 近目标时方位角对小位移极敏感（会摆出 +145° 这类大角度），不再追。
         self._yaw_freeze_dist = float(rospy.get_param("~yaw_freeze_dist", 0.6))
+        # 到达门/环观测点后做有界机头扫描，为下视相机提供物理视野。
+        # 默认从冻结中心航向开始正向扫，三角形轨迹到达 ±limit 后反向。
+        self._observation_scan_limit_deg = float(rospy.get_param(
+            "~align_yaw_scan_limit_deg", 60.0))
+        self._observation_scan_rate_deg = float(rospy.get_param(
+            "~align_yaw_scan_rate_deg", 20.0))
+        if self._observation_scan_limit_deg < 0.0:
+            rospy.logwarn("~align_yaw_scan_limit_deg < 0，按 0 处理")
+            self._observation_scan_limit_deg = 0.0
+        if self._observation_scan_limit_deg > 180.0:
+            rospy.logwarn("~align_yaw_scan_limit_deg > 180，限制到 180")
+            self._observation_scan_limit_deg = 180.0
+        if self._observation_scan_rate_deg < 0.0:
+            rospy.logwarn("~align_yaw_scan_rate_deg < 0，按 0 处理")
+            self._observation_scan_rate_deg = 0.0
+        self._observation_scan_limit = math.radians(
+            self._observation_scan_limit_deg)
+        self._observation_scan_rate = math.radians(
+            self._observation_scan_rate_deg)
         # 输出统一 map(ENU)：MAVROS local_cb 对非 BODY 帧一律做 ENU→NED
         # （mavros 1.20.1 setpoint_raw.cpp L181-189），本节点不得预转换，
         # 否则双重转换导致横轴/高度错误（PR #36 评审结论，不提供 ned 选项）。
@@ -238,6 +262,11 @@ class AvoidanceNode(object):
         self._frozen_yaw = None      # 精确阶段进入时冻结的航向
         self._hover_anchor = None    # 悬停锚点 (x,y,z)，进入保持时冻结
         self._hover_anchor_yaw = 0.0
+        self._observation_scan_active = False
+        self._observation_scan_center_yaw = None
+        self._observation_scan_elapsed = 0.0
+        self._scan_block_until_leave = False
+        self._last_cmd_reached = False
 
         self._pub = rospy.Publisher(self._setpoint_topic, PositionTarget,
                                     queue_size=1)
@@ -257,10 +286,13 @@ class AvoidanceNode(object):
 
         rospy.loginfo("planning_avoidance 启动：rate=%.0f Hz, v_max=%.2f m/s, "
                       "low_v_max=%.2f m/s, rho0=%.2f m, "
-                      "near_stop=%.2f m, memory=%.2f s, 墙体 %d 段",
+                      "near_stop=%.2f m, memory=%.2f s, "
+                      "scan=±%.0f°@%.0f°/s, 墙体 %d 段",
                       self._rate, self._params.v_max, self._low_v_max,
                       self._params.rho0, self._params.near_stop_surface,
-                      self._near_obstacle_memory, len(self._walls))
+                      self._near_obstacle_memory,
+                      self._observation_scan_limit_deg,
+                      self._observation_scan_rate_deg, len(self._walls))
 
     # ------------------------------------------------------------------ 回调
 
@@ -291,7 +323,14 @@ class AvoidanceNode(object):
 
     def _on_goal(self, msg):
         goal = msg.pose.position
-        self._goal = (goal.x, goal.y, goal.z)
+        new_goal = (goal.x, goal.y, goal.z)
+        changed = self._goal is None or new_goal != self._goal
+        if changed:
+            # 新目标必须立即取消当前扫描；若新目标仍在 reached 容差内，
+            # 也不能沿用旧扫描相位，直到机体真正离开 reached。
+            self._stop_observation_scan()
+            self._scan_block_until_leave = self._last_cmd_reached
+        self._goal = new_goal
         self._ctrl.reset()
         self._hover_reason = None
         self._hover_anchor = None
@@ -305,6 +344,9 @@ class AvoidanceNode(object):
             self._hover_reason = None
             self._hover_anchor = None
             self._frozen_yaw = None
+            self._stop_observation_scan()
+            self._scan_block_until_leave = False
+            self._last_cmd_reached = False
             if state not in OBSTACLE_REQUIRED_STATES:
                 self._near_obstacle_memory_items = []
                 self._near_obstacle_memory_stamp = None
@@ -370,7 +412,23 @@ class AvoidanceNode(object):
         cmd = self._ctrl.step(pos, self._goal, obstacles, dt,
                               walls=self._walls, bounds=self._bounds,
                               speed_limit=speed_limit)
+        self._last_cmd_reached = bool(cmd.reached)
+        if not cmd.reached:
+            self._scan_block_until_leave = False
         if cmd.reached:
+            if (state in OBSERVATION_SCAN_STATES
+                    and not self._scan_block_until_leave
+                    and self._observation_scan_limit > 1e-9
+                    and self._observation_scan_rate > 1e-9):
+                center_yaw = self._nav_yaw(pos, state)
+                scan_yaw = self._publish_observation_scan(
+                    pos, now, dt, center_yaw)
+                rospy.loginfo_throttle(
+                    2.0, "观测航向扫描[%s]: offset=%+.1f°, yaw=%+.1f°",
+                    state,
+                    math.degrees(_normalize_angle(scan_yaw - center_yaw)),
+                    math.degrees(scan_yaw))
+                return
             hold_yaw = self._nav_yaw(pos, state) if state in self._precise_yaw_states else None
             self._publish_hover(pos, now, "已到目标点", yaw_override=hold_yaw)
             rospy.loginfo_throttle(2.0, "到达目标点 (%.2f, %.2f, %.2f)",
@@ -379,6 +437,7 @@ class AvoidanceNode(object):
 
         self._hover_reason = None
         self._hover_anchor = None
+        self._stop_observation_scan()
         pos_sp = (pos[0] + cmd.vx * self._lead_time,
                   pos[1] + cmd.vy * self._lead_time,
                   pos[2] + cmd.vz * self._lead_time)
@@ -498,12 +557,49 @@ class AvoidanceNode(object):
             return self._yaw
         return math.atan2(dy, dx)
 
+    def _observation_scan_offset(self):
+        """返回三角扫描相对中心航向的有界偏移，先正后负。"""
+        limit = self._observation_scan_limit
+        travel = self._observation_scan_rate * self._observation_scan_elapsed
+        period = 4.0 * limit
+        phase = travel % period
+        if phase <= limit:
+            return phase
+        if phase <= 3.0 * limit:
+            return 2.0 * limit - phase
+        return phase - period
+
+    def _publish_observation_scan(self, pos, now, dt, center_yaw):
+        """保持观测点位置，按有界三角轨迹发布扫描偏航。"""
+        if not self._observation_scan_active:
+            self._observation_scan_active = True
+            self._observation_scan_center_yaw = center_yaw
+            self._observation_scan_elapsed = 0.0
+        else:
+            self._observation_scan_elapsed += max(0.0, dt)
+
+        if self._hover_anchor is None:
+            self._hover_anchor = pos
+            self._hover_anchor_yaw = center_yaw
+        self._hover_reason = "观测点航向扫描"
+        yaw = _normalize_angle(
+            self._observation_scan_center_yaw
+            + self._observation_scan_offset())
+        self._publish(self._hover_anchor, (0.0, 0.0, 0.0), yaw, now)
+        return yaw
+
+    def _stop_observation_scan(self):
+        self._observation_scan_active = False
+        self._observation_scan_center_yaw = None
+        self._observation_scan_elapsed = 0.0
+
     def _publish_hover(self, pos, now, reason, yaw_override=None):
         """安全保持：锚定进入时刻保持的位置/航向，速度=0，不做高度夹取。
 
         #13 修复：不再逐拍追随当前位姿（那会让 setpoint 跟着漂移、无拉回力）。
         进入保持时冻结锚点，之后逐拍发同一 setpoint，位置闭环把漂移拉回锚点。
         """
+        self._stop_observation_scan()
         self._ctrl.reset()
         entering = self._hover_reason is None
         if reason != self._hover_reason:

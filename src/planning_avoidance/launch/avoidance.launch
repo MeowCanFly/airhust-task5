@@ -29,6 +29,9 @@
     <!-- 精确穿越阶段偏航冻结（#13）：这些状态保持进入时航向，不追方位角 -->
     <arg name="precise_yaw_states" default="GATE_ALIGN,GATE_CROSS,RING_ALIGN,RING_CROSS"/>
     <arg name="yaw_freeze_dist" default="0.6"/>
+    <!-- 仅在 GATE_ALIGN/RING_ALIGN 到达观测点后扫描；cross 状态始终冻结。 -->
+    <arg name="align_yaw_scan_limit_deg" default="60"/>
+    <arg name="align_yaw_scan_rate_deg" default="20"/>
 
     <!-- 场地边界与静态墙体（契约 §6 由本包参数负责；y 范围按上游 SDF 墙中心换算，见 README） -->
     <arg name="walls" default="0.5,6.5,-2.2,-2.0,0,2;7.5,11.5,-2.2,-2.0,0,2;7.5,11.5,0.9,1.1,0,2"/>
@@ -78,6 +81,8 @@
         <param name="low_speed_states" value="$(arg low_speed_states)"/>
         <param name="precise_yaw_states" value="$(arg precise_yaw_states)"/>
         <param name="yaw_freeze_dist" value="$(arg yaw_freeze_dist)"/>
+        <param name="align_yaw_scan_limit_deg" value="$(arg align_yaw_scan_limit_deg)"/>
+        <param name="align_yaw_scan_rate_deg" value="$(arg align_yaw_scan_rate_deg)"/>
 
         <param name="walls" value="$(arg walls)"/>
         <param name="bounds" value="$(arg bounds)"/>
