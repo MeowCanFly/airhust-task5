@@ -107,6 +107,30 @@ class PassageDetectorTest(unittest.TestCase):
             self.assertIsNone(detect(11.2))
             self.assertIsNone(detect(11.4))
 
+    def test_gate1_cross_recovery_rejects_a_high_score_on_a_clipped_wall(self):
+        detector = PassageDetector()
+        history = detector.gate_approach_observations[0]
+        history.extend([(4.0, 8.60, 1.5), (4.2, 8.62, 1.5)])
+        camera = np.array([8.15, 1.50, 1.3])
+
+        def score(centers, *_):
+            return 0.91 * (np.isclose(centers[:, 0], 8.62) & (centers[:, 1] == 1.5))
+
+        def projection(visible_wall_points):
+            def distances(points, *_):
+                edge = np.full(points.shape[:-1], 20.0)
+                if points.shape[1] == 24:
+                    edge[:, visible_wall_points:] = np.inf
+                return edge
+            return distances
+
+        with patch.object(detector, "gate_scores", side_effect=score):
+            self.assertIsNone(detector._recover_gate1_cross(10.0, camera, np.eye(3), projection(11)))
+            gate = detector._recover_gate1_cross(10.0, camera, np.eye(3), projection(24))
+            self.assertIsNotNone(gate)
+            np.testing.assert_allclose(gate.center, [8.62, 1.50, 1.0])
+            self.assertIsNone(detector._recover_gate1_cross(11.1, camera, np.eye(3), projection(24)))
+
     def test_gate2_approach_retry_requires_distinct_recent_images(self):
         detector = PassageDetector()
         frame = np.zeros((16, 16, 3), dtype=np.uint8)
