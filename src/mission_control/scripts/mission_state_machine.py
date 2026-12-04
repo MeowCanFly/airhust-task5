@@ -103,11 +103,13 @@ class MissionConfig:
     gate1_observe_x: float = 8.05
     gate1_observe_y: float = 2.5
     gate1_observe_z: float = 1.6
+    gate1_search_z: float = 2.28
     gate1_align_z: float = 1.6
     gate1_visible_cycles: int = 3
     gate2_observe_x: float = 10.48
     gate2_observe_y: float = 2.5
     gate2_observe_z: float = 2.28
+    gate2_search_z: float = 1.6
     gate2_align_z: float = 1.6
     gate2_visible_cycles: int = 3
     gate_observation_search_timeout: float = 6.0
@@ -592,7 +594,6 @@ class MissionStateMachine(object):
             if observation_search and self.state == States.GATE_ALIGN:
                 self._set_goal(observation_goal)
                 if not self._at_goal():
-                    self.gate_observation_since = None
                     return
                 if self.gate_observation_since is None:
                     self.gate_observation_since = now
@@ -604,7 +605,7 @@ class MissionStateMachine(object):
                 if (now - self.gate_observation_since
                         <= self.config.gate_observation_search_timeout):
                     return
-                if self.gate_search_index + 1 < 3:
+                if self.gate_search_index + 1 < 6:
                     self.gate_search_index += 1
                     self.gate_observation_since = None
                     self.logs.append((
@@ -615,7 +616,7 @@ class MissionStateMachine(object):
                     self._set_goal(self._gate_observation_goal(), force=True)
                     return
                 self._enter_safe_hold(
-                    "Gate %d observation search exhausted three safe hold points"
+                    "Gate %d observation search exhausted six safe hold points"
                     % self.current_passage_index,
                     now,
                 )
@@ -624,7 +625,6 @@ class MissionStateMachine(object):
             if observation_pending:
                 self._set_goal(observation_goal)
                 if not self._at_goal():
-                    self.gate_observation_since = None
                     return
             visible_cycles = (
                 self.config.gate1_visible_cycles
@@ -753,13 +753,24 @@ class MissionStateMachine(object):
         # The task book fixes the three door lanes at 1 m spacing. Start at
         # the calibrated centre lane, then visit the two side lanes. These
         # are geometric search points, never Gazebo/vision truth.
-        offsets = (
+        lane_offsets = (
             0.0,
             -self.config.gate_search_lane_offset,
             self.config.gate_search_lane_offset,
         )
-        index = min(max(self.gate_search_index, 0), len(offsets) - 1)
-        return Goal(base.x, base.y + offsets[index], base.z)
+        index = min(max(self.gate_search_index, 0), 5)
+        lane_index = index % len(lane_offsets)
+        pass_index = index // len(lane_offsets)
+        search_z = (
+            self.config.gate1_search_z
+            if self.current_passage_index == 1
+            else self.config.gate2_search_z
+        )
+        return Goal(
+            base.x,
+            base.y + lane_offsets[lane_index],
+            base.z if pass_index == 0 else search_z,
+        )
 
     def _gate_observation_pending(self):
         """Require complete XYZ at the observation point before precise alignment."""
