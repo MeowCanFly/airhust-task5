@@ -1,0 +1,16 @@
+<launch>
+  <node pkg="perception_pointcloud" type="pointcloud_node"
+        name="perception_pointcloud" output="screen">
+    <rosparam file="$(find perception_pointcloud)/config/pointcloud.yaml" command="load"/>
+    <param name="input_timeout" value="0.30"/>
+  </node>
+
+  <node pkg="perception_pointcloud" type="mock_pointcloud_publisher"
+        name="mock_pointcloud" output="screen">
+    <rosparam file="$(find perception_pointcloud)/config/pointcloud.yaml" command="load"/>
+    <param name="scenario" value="near_arc"/>
+  </node>
+
+  <test test-name="mock_near_arc_node_test" pkg="perception_pointcloud"
+        type="mock_near_arc_node_test" time-limit="20.0"/>
+</launch>
