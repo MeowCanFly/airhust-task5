@@ -85,6 +85,26 @@ class PassageDetectorTest(unittest.TestCase):
         self.assertAlmostEqual(y, 2.5)
         self.assertAlmostEqual(z, 1.0)
 
+    def test_gate2_does_not_match_a_black_mask_boundary_as_a_wall(self):
+        matrix = np.array([[385.36, 0.0, 320.5], [0.0, 385.36, 240.5], [0.0, 0.0, 1.0]])
+        rpy = [0.0, np.pi / 2, 0.0]
+        rotation = rpy_to_matrix(rpy) @ OPTICAL_TO_CAMERA
+        wall_foot = np.array([[11.4, 1.0, 0.0], [11.6, 1.0, 0.0],
+                              [11.6, 3.0, 0.0], [11.4, 3.0, 0.0]])
+        for camera_x in (10.75, 11.84):
+            for intensity, expected in ((230, [(11.5, 3.5, 1.0)]), (0, [])):
+                with self.subTest(camera_x=camera_x, intensity=intensity):
+                    camera = np.array([camera_x, 3.5, 1.7])
+                    projected = (wall_foot - camera) @ rotation @ matrix.T
+                    pixels = np.rint(projected[:, :2] / projected[:, 2:3]).astype(np.int32)
+                    frame = np.full((480, 640, 3), 120, dtype=np.uint8)
+                    cv2.fillConvexPoly(frame, pixels, (intensity,) * 3)
+
+                    detections = PassageDetector().detect(frame, matrix, camera, [0, 0, 0, 1],
+                                                         [0, 0, 0], rpy)
+                    self.assertEqual([g.center for g in detections if (g.kind, g.index) == ("gate", 2)],
+                                     expected)
+
     def test_gate1_yaw_recovery_requires_two_recent_agreeing_images(self):
         detector = PassageDetector()
         frame = np.zeros((16, 16, 3), dtype=np.uint8)

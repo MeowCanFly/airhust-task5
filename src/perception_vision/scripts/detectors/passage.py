@@ -121,7 +121,7 @@ class PassageDetector:
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         edges = cv2.Canny(gray, 18, 36)
         distance = cv2.distanceTransform(cv2.bitwise_not(edges), cv2.DIST_L2, 3)
-        gate1_distance = occlusion_masked_distance(gray, edges)
+        gate_distance = occlusion_masked_distance(gray, edges)
 
         def distances(points, position=camera_position, rotation=map_from_optical, observed=None):
             optical = (points - position[..., None, :]) @ rotation
@@ -130,8 +130,8 @@ class PassageDetector:
             pixels = homogeneous[..., :2] / np.maximum(depth[..., None], 0.1)
             return sample_edge_distance(distance if observed is None else observed, pixels, depth)
 
-        def gate1_distances(points, position=camera_position, rotation=map_from_optical, observed=gate1_distance):
-            return distances(points, position, rotation, observed)
+        def gate_distances(points, position=camera_position, rotation=map_from_optical):
+            return distances(points, position, rotation, gate_distance)
 
         previous_stamp = self.last_image_stamp
         if image_stamp is not None:
@@ -147,8 +147,7 @@ class PassageDetector:
         detections = []
         for index, centers in enumerate(self.gate_centers, 1):
             centers_map = centers + self.offset
-            project = gate1_distances if index == 1 else distances
-            scores = self.gate_scores(centers_map, camera_position, project)
+            scores = self.gate_scores(centers_map, camera_position, gate_distances)
             best = int(np.argmax(scores))
             margin = gate_score_margin(centers, scores, best)
             retry = False
@@ -165,7 +164,7 @@ class PassageDetector:
                     shifted_rotation = shifted_base @ rpy_to_matrix(camera_rpy) @ OPTICAL_TO_CAMERA
 
                     def shifted_projection(points):
-                        return distances(points, position=shifted_position, rotation=shifted_rotation)
+                        return gate_distances(points, position=shifted_position, rotation=shifted_rotation)
 
                     shifted_scores = self.gate_scores(centers_map, shifted_position, shifted_projection)
                     shifted_best = int(np.argmax(shifted_scores))
@@ -181,16 +180,16 @@ class PassageDetector:
             if scores[best] >= GATE_SCORE_MIN and margin >= GATE_MARGIN_MIN:
                 center = centers_map[best]
                 side_opening = center[1] != self.offset[1] - 1.5
-                if index != 1 or not side_opening or not self._gate_gap_has_wall(center, project):
+                if index != 1 or not side_opening or not self._gate_gap_has_wall(center, gate_distances):
                     gate = PassageDetection("gate", index, tuple(center), float(scores[best]))
             if retry:
                 gate = self._confirm_gate2_approach(image_stamp, previous_stamp, gate)
             if image_stamp is not None:
                 gate = self._detect_gate_nearby(index, gate, image_stamp, previous_stamp,
-                                                gray, matrix, camera_position, map_from_optical, project)
+                                                gray, matrix, camera_position, map_from_optical, gate_distances)
                 if index == 1 and gate is None and image_stamp != previous_stamp:
                     gate = self._recover_gate1_cross(image_stamp, camera_position, map_from_optical,
-                                                     project)
+                                                     gate_distances)
             if gate is not None:
                 detections.append(gate)
 
@@ -264,7 +263,7 @@ class PassageDetector:
             return self._recover_gate2(stamp, previous_stamp, gray, matrix, position, rotation, distances)
         reference_x, lane = anchor
         if lane != self.offset[1] - 1.5:
-            return self._detect_side_gate(index, reference_x, lane, stamp, gray, position,
+            return self._detect_side_gate(index, reference_x, lane, stamp, position,
                                           rotation, distances)
 
         tolerance = (0.13, 0.10) if index == 1 else (0.10, 0.10)
@@ -408,18 +407,15 @@ class PassageDetector:
                                             gray, matrix, position, rotation)
         if abs(dx) > 0.20:
             return None
-        return self._detect_side_gate(2, reference_x, lane, stamp, gray, position, rotation,
+        return self._detect_side_gate(2, reference_x, lane, stamp, position, rotation,
                                       distances, track_correction=False)
 
-    def _detect_side_gate(self, index, reference_x, lane, stamp, gray, position, rotation, distances,
+    def _detect_side_gate(self, index, reference_x, lane, stamp, position, rotation, distances,
                           *, track_correction=True):
         centers = self.gate_centers[index - 1] + self.offset
         radius = 0.10001 if index == 1 else 0.06001
         centers = centers[abs(centers[:, 0] - reference_x) <= radius]
         rivals = centers[:, 1] != lane
-
-        # Blank regions supply neither a wall edge nor evidence of an open gap.
-        observed = occlusion_masked_distance(gray) if index == 2 else None
 
         def evaluate(corrections):
             dy, dz, rx, ry = corrections.T
@@ -431,9 +427,7 @@ class PassageDetector:
             optical = np.repeat(rotation @ np.asarray(rotations), len(centers), axis=0)
 
             def sample(points):
-                if observed is None:
-                    return distances(points, camera, optical)
-                return distances(points, camera, optical, observed)
+                return distances(points, camera, optical)
 
             points = np.tile(centers, (len(corrections), 1))
             return self._side_gate_scores(points, camera, sample).reshape(len(corrections), -1)
