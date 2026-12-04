@@ -39,8 +39,10 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
 - 起飞/识别高度为 1.2 m；悬停计时只在位置误差处于容差内时累计。
 - 门使用固定 ID 1、2，只有当前门完成后才切换 ID。可选 `passage_mode:=ring`，环固定 ID 1。
 - 首门 `GATE_ALIGN` 在视觉流有效但尚未跟踪到门时，先前往首观测点
-  `(8.05, 2.50, 2.20)`。到达后仍必须取得新鲜 `visible=true` 的 gate/1，才允许继续
-  精确对齐。该点来自 #13 的三种门型定点验证，不是 Gazebo 真值订阅。
+  `(8.05, 2.50, 1.60)`。第一门越线后，gate/2 尚未跟踪时先前往第二门观测点
+  `(10.48, 2.50, 2.28)`。两道门都必须完整 XYZ 到点，并取得新鲜
+  `visible=true` 的当前门目标，才允许继续精确对齐。这些点来自 #13 的定点验证，
+  不读取 Gazebo 真值。
 - 首门观测点到位按完整 XYZ 容差判断：水平误差必须进入 `position_xy_tolerance`，且高度
   误差进入 `position_z_tolerance`；仅越过观测点 x 不算到位，必须同时满足 y 与 z 容差。
   首次可见不会提前结束观测；精确对齐和 SAFE_HOLD 恢复均要求连续
@@ -78,9 +80,11 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
 | `service_retry_interval` / `service_max_failures` (1.0 s / 3，bringup 最大失败数为 10) | 限制服务重试频率，连续失败转入 ABORT；bringup 允许 PX4 完成 home/EKF 初始化 |
 | `position_xy_tolerance` / `position_z_tolerance` (0.25 / 0.15 m) | 起飞、悬停、对齐和接近共用的初始工程容差 |
 | `passage_align_distance` / `passage_cross_distance` (0.8 / 0.8 m) | 对齐距离落在视觉已采样的门前 0.5–1.0 m 区间；穿越距离待闭环调参 |
-| `gate1_observe_x/y/z` (8.05 / 2.50 / 2.20 m) | #13 验证的首门首观测点；只用于首门未跟踪时的接近，多 seed 仍需复验 |
+| `gate1_observe_x/y/z` (8.05 / 2.50 / 1.60 m) | seed 42 实飞验证的首门观测点；2.20 m 会让下降过程快速失锁 |
+| `gate2_observe_x/y/z` (10.48 / 2.50 / 2.28 m) | 首门越线后 gate/2 未入画时的接近点，来自门 2 隔离段验证 |
 | `gate1_align_z` (1.60 m) | #11 视觉组 0673a47 实飞低位失锁对照：保持实测航向时机高 1.60 m 为 12/12 可观测；只改首门 GATE_ALIGN 目标高度，穿越高度仍需实飞验证 |
 | `gate1_visible_cycles` (3) | 首门精确对齐与 SAFE_HOLD 恢复的连续可见帧数；仅计不同时间戳，避免短暂可见引起抖动 |
+| `gate2_visible_cycles` (3) | 第二门观测点到位后的连续可见帧数；只计不同时间戳 |
 | `avoidance_max_z` (2.3 m) | bringup 覆盖避障既有 `max_z`，使 2.2 m 观测高度可达；不改变门中心穿越目标高度 |
 | `low_speed_states` (GATE_CROSS,RING_CROSS) | bringup 透传给避障同名 launch arg；默认与避障包一致，不改变任何状态的限速。实飞对照可用 `low_speed_states:=GATE_ALIGN,GATE_CROSS,RING_CROSS` 把首门对齐段纳入 0.30 m/s 限速（#11 避障/视觉取证），属 launch 级试验参数，不改避障源码或阈值 |
 | `pad_search_dwell` (1.0 s) | 每个候选点至少等待若干个 5 Hz 识别周期 |

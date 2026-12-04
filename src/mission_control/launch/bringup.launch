@@ -9,7 +9,15 @@
     <arg name="service_max_failures" default="10"/>
     <arg name="avoidance_max_z" default="2.3"/>
     <arg name="low_speed_states" default="GATE_CROSS,RING_CROSS"/>
+    <arg name="gate1_observe_x" default="8.05"/>
+    <arg name="gate1_observe_y" default="2.5"/>
+    <arg name="gate1_observe_z" default="1.6"/>
     <arg name="gate1_align_z" default="1.6"/>
+    <arg name="gate2_observe_x" default="10.48"/>
+    <arg name="gate2_observe_y" default="2.5"/>
+    <arg name="gate2_observe_z" default="2.28"/>
+    <arg name="gate1_visible_cycles" default="3"/>
+    <arg name="gate2_visible_cycles" default="3"/>
 
     <include file="$(find airhust_complete_mission)/launch/mission.launch">
         <arg name="seed" value="$(arg seed)"/>
@@ -29,6 +37,14 @@
         <param name="return_corridor_enabled" value="false"/>
         <param name="fcu_action_timeout" value="$(arg fcu_action_timeout)"/>
         <param name="service_max_failures" value="$(arg service_max_failures)"/>
+        <param name="gate1_observe_x" value="$(arg gate1_observe_x)"/>
+        <param name="gate1_observe_y" value="$(arg gate1_observe_y)"/>
+        <param name="gate1_observe_z" value="$(arg gate1_observe_z)"/>
         <param name="gate1_align_z" value="$(arg gate1_align_z)"/>
+        <param name="gate2_observe_x" value="$(arg gate2_observe_x)"/>
+        <param name="gate2_observe_y" value="$(arg gate2_observe_y)"/>
+        <param name="gate2_observe_z" value="$(arg gate2_observe_z)"/>
+        <param name="gate1_visible_cycles" value="$(arg gate1_visible_cycles)"/>
+        <param name="gate2_visible_cycles" value="$(arg gate2_visible_cycles)"/>
     </node>
 </launch>
