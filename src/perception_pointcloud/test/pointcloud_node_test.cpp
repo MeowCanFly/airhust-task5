@@ -104,13 +104,15 @@ protected:
     pose_publisher_.publish(pose);
   }
 
-  ros::Time publishCloud(const Cloud& cloud)
+  ros::Time publishCloud(const Cloud& cloud,
+                         const std::string& frame_id = "laser_livox",
+                         int point_count_delta = 0)
   {
     const ros::Time stamp = ros::Time::now();
     livox_ros_driver2::CustomMsg msg;
     msg.header.stamp = stamp;
-    msg.header.frame_id = "laser_livox";
-    msg.point_num = cloud.size();
+    msg.header.frame_id = frame_id;
+    msg.point_num = cloud.size() + point_count_delta;
     msg.points.reserve(cloud.size());
     for (std::size_t index = 0; index < cloud.size(); ++index)
     {
@@ -184,6 +186,43 @@ TEST_F(PointcloudSemanticsTest, NormalEmptyInvalidTimeoutAndRecovery)
                                msg.header.stamp == stamp;
                       }));
 
+  stamp = publishCloud(normal);
+  ASSERT_TRUE(waitFor([stamp](const mission_msgs::ObstacleArray& msg)
+                      { return msg.valid && msg.header.stamp == stamp; }));
+
+  ros::WallDuration(0.20).sleep();
+  stamp = publishCloud(normal, "bad_frame");
+  ASSERT_TRUE(waitFor([stamp](const mission_msgs::ObstacleArray& msg)
+                      {
+                        return !msg.valid && msg.obstacles.empty() &&
+                               msg.header.stamp == stamp;
+                      }));
+
+  stamp = publishCloud(normal, "laser_livox", 1);
+  ASSERT_TRUE(waitFor([stamp](const mission_msgs::ObstacleArray& msg)
+                      {
+                        return !msg.valid && msg.obstacles.empty() &&
+                               msg.header.stamp == stamp;
+                      }));
+
+  stamp = publishCloud(normal);
+  ASSERT_TRUE(waitFor([stamp](const mission_msgs::ObstacleArray& msg)
+                      { return msg.valid && msg.header.stamp == stamp; }));
+
+  ros::WallDuration(0.20).sleep();
+  // Stop only the pose stream. A fresh cloud must still fail closed until a
+  // new map pose arrives, then the next scan recovers normally.
+  pose_timer_.stop();
+  ros::WallDuration(0.65).sleep();
+  stamp = publishCloud(normal);
+  ASSERT_TRUE(waitFor([stamp](const mission_msgs::ObstacleArray& msg)
+                      {
+                        return !msg.valid && msg.obstacles.empty() &&
+                               msg.header.stamp == stamp;
+                      }));
+  startPoseStream();
+  publishPose(ros::TimerEvent());
+  ros::WallDuration(0.05).sleep();
   stamp = publishCloud(normal);
   ASSERT_TRUE(waitFor([stamp](const mission_msgs::ObstacleArray& msg)
                       { return msg.valid && msg.header.stamp == stamp; }));

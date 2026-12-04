@@ -67,4 +67,12 @@ if(CATKIN_ENABLE_TESTING)
     add_dependencies(pointcloud_node_test ${catkin_EXPORTED_TARGETS})
     add_dependencies(pointcloud_node_test pointcloud_node)
   endif()
+
+  add_rostest_gtest(mock_near_arc_node_test
+    test/mock_near_arc_node.test test/mock_near_arc_test.cpp)
+  if(TARGET mock_near_arc_node_test)
+    target_link_libraries(mock_near_arc_node_test ${catkin_LIBRARIES})
+    add_dependencies(mock_near_arc_node_test ${catkin_EXPORTED_TARGETS})
+    add_dependencies(mock_near_arc_node_test pointcloud_node mock_pointcloud_publisher)
+  endif()
 endif()
