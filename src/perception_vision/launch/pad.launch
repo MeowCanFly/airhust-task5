@@ -5,6 +5,11 @@
   <arg name="result_topic" default="/vision/recognitions"/>
   <arg name="model_path" default="$(find perception_vision)/models/pad-yolo26n.onnx"/>
   <arg name="confidence" default="0.5"/>
+  <arg name="track_age" default="1.3"/>
+  <arg name="track_max_frames" default="8"/>
+  <arg name="track_min_confidence" default="0.8"/>
+  <arg name="track_max_center_jump" default="0.35"/>
+  <arg name="track_min_iou" default="0.2"/>
   <arg name="device" default="cpu"/>
   <arg name="ground_z" default="0.0"/>
   <arg name="passage_enabled" default="true"/>
@@ -22,6 +27,11 @@
     <param name="gate_center_height" value="$(arg gate_center_height)"/>
     <param name="pad_model_path" value="$(arg model_path)"/>
     <param name="pad_confidence" value="$(arg confidence)"/>
+    <param name="pad_track_age" value="$(arg track_age)"/>
+    <param name="pad_track_max_frames" value="$(arg track_max_frames)"/>
+    <param name="pad_track_min_confidence" value="$(arg track_min_confidence)"/>
+    <param name="pad_track_max_center_jump" value="$(arg track_max_center_jump)"/>
+    <param name="pad_track_min_iou" value="$(arg track_min_iou)"/>
     <param name="pad_device" value="$(arg device)"/>
     <param name="pad_imgsz" value="640"/>
     <param name="ground_z" value="$(arg ground_z)"/>

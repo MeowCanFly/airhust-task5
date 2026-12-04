@@ -33,6 +33,79 @@ class PadDetection:
         return left <= x <= right and top <= y <= bottom
 
 
+@dataclass
+class PadTrack:
+    anchor_stamp: float
+    last_stamp: float
+    xyxy: np.ndarray
+    map_center: np.ndarray
+    extended_frames: int = 0
+
+
+class PadTrackFilter:
+    """Allow a bounded clipped-box extension from a recent full detection."""
+
+    def __init__(self, max_age=1.3, max_extended_frames=8, min_confidence=0.80,
+                 max_center_jump=0.35, min_iou=0.20):
+        self.max_age = float(max_age)
+        self.max_extended_frames = int(max_extended_frames)
+        self.min_confidence = float(min_confidence)
+        self.max_center_jump = float(max_center_jump)
+        self.min_iou = float(min_iou)
+        self.tracks = {}
+        self.last_stamp = None
+
+    @staticmethod
+    def _iou(first, second):
+        left = max(first[0], second[0])
+        top = max(first[1], second[1])
+        right = min(first[2], second[2])
+        bottom = min(first[3], second[3])
+        intersection = max(0.0, right - left) * max(0.0, bottom - top)
+        first_area = max(0.0, first[2] - first[0]) * max(0.0, first[3] - first[1])
+        second_area = max(0.0, second[2] - second[0]) * max(0.0, second[3] - second[1])
+        union = first_area + second_area - intersection
+        return intersection / union if union > 0.0 else 0.0
+
+    def accept(self, detection, frame_shape, image_stamp, map_center):
+        stamp = float(image_stamp)
+        if self.last_stamp is not None and stamp < self.last_stamp - 1e-6:
+            self.tracks.clear()
+            self.last_stamp = None
+        if self.last_stamp is None or stamp > self.last_stamp:
+            self.last_stamp = stamp
+
+        label = detection.label
+        track = self.tracks.get(label)
+        center = np.asarray(map_center, dtype=float)[:2]
+        if detection.has_projectable_center(frame_shape):
+            if track is not None and stamp <= track.last_stamp + 1e-6:
+                track.xyxy = np.asarray(detection.xyxy, dtype=float).copy()
+                return True
+            self.tracks[label] = PadTrack(
+                anchor_stamp=stamp,
+                last_stamp=stamp,
+                xyxy=np.asarray(detection.xyxy, dtype=float).copy(),
+                map_center=center.copy(),
+            )
+            return True
+        if track is None or stamp <= track.last_stamp + 1e-6:
+            return False
+        age = stamp - track.anchor_stamp
+        if (age > self.max_age
+                or track.extended_frames >= self.max_extended_frames
+                or detection.confidence < self.min_confidence):
+            self.tracks.pop(label, None)
+            return False
+        if (self._iou(track.xyxy, detection.xyxy) < self.min_iou
+                or np.linalg.norm(center - track.map_center) > self.max_center_jump):
+            return False
+        track.last_stamp = stamp
+        track.xyxy = np.asarray(detection.xyxy, dtype=float).copy()
+        track.extended_frames += 1
+        return True
+
+
 class PadDetector:
     ALLOWED_LABELS = {"doubao", "pangu", "qianwen"}
 
