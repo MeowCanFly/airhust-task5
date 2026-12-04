@@ -90,7 +90,7 @@ def _load_apf_params():
     p = ApfParams()
     for name in ("k_att", "att_max", "v_max", "vz_max", "k_pz",
                  "rho0", "eta", "rep_max", "k_tan", "tan_band", "tan_align",
-                 "z_margin", "reach_tol", "min_surface",
+                 "z_margin", "reach_tol", "reach_tol_z", "min_surface",
                  "stuck_time", "stuck_eps", "escape_time", "escape_gain",
                  "escape_rep_scale", "bounds_gain", "bounds_max",
                  "wall_slide_gain", "rep_goal_decay"):
