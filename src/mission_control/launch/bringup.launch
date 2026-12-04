@@ -16,6 +16,7 @@
     <arg name="gate2_observe_x" default="10.48"/>
     <arg name="gate2_observe_y" default="2.5"/>
     <arg name="gate2_observe_z" default="2.28"/>
+    <arg name="gate2_align_z" default="1.6"/>
     <arg name="gate1_visible_cycles" default="3"/>
     <arg name="gate2_visible_cycles" default="3"/>
 
@@ -44,6 +45,7 @@
         <param name="gate2_observe_x" value="$(arg gate2_observe_x)"/>
         <param name="gate2_observe_y" value="$(arg gate2_observe_y)"/>
         <param name="gate2_observe_z" value="$(arg gate2_observe_z)"/>
+        <param name="gate2_align_z" value="$(arg gate2_align_z)"/>
         <param name="gate1_visible_cycles" value="$(arg gate1_visible_cycles)"/>
         <param name="gate2_visible_cycles" value="$(arg gate2_visible_cycles)"/>
     </node>
