@@ -40,6 +40,11 @@ class PassageDetectorTest(unittest.TestCase):
                 scores = detector.gate_scores(centers, camera, projection(visible_negative_wall),
                                               middle_wall_minimum=5)
                 np.testing.assert_array_equal(scores, expected)
+        for visible_negative_wall, expected in ((10, 1.0), (9, 0.0), (0, 0.0)):
+            with self.subTest(visible_negative_wall=visible_negative_wall):
+                scores = detector.gate_scores(centers, camera, projection(visible_negative_wall),
+                                              middle_wall_minimum=3, require_long_wall=True)
+                self.assertEqual(scores[1], expected)
 
     def test_black_half_frame_cannot_supply_a_wall_edge_or_clear_gap(self):
         frame = np.full((48, 64), 120, dtype=np.uint8)
@@ -264,7 +269,7 @@ class PassageDetectorTest(unittest.TestCase):
 
         def scores(centers, position, _project):
             result = np.zeros(len(centers))
-            if len(centers) == len(detector.gate_centers[1]) and 1.18 < position[2] < 1.22:
+            if len(centers) == len(detector.gate_centers[1]) and 1.185 < position[2] < 1.195:
                 result[len(centers) // 2] = 0.75
             return result
 
@@ -280,6 +285,43 @@ class PassageDetectorTest(unittest.TestCase):
             self.assertEqual(gate2(10.2), [])
             self.assertEqual(gate2(10.4, z=1.50), [])
             self.assertEqual(gate2(10.6, x=11.20), [])
+
+    def test_gate2_cross_retry_requires_current_evidence_for_the_middle_opening(self):
+        detector = PassageDetector()
+        frame = np.full((32, 32, 3), 120, dtype=np.uint8)
+        frame[:, 16:] = 230
+        intrinsics = [385, 0, 16, 0, 385, 16, 0, 0, 1]
+        candidates = detector.gate_centers[1] + detector.offset
+        center = (11.5, 2.5, 1.0)
+        middle = int(np.argmin(np.linalg.norm(candidates - center, axis=1)))
+        best = middle
+
+        def scores(centers, position, _project):
+            result = np.zeros(len(centers))
+            if len(centers) == len(candidates) and 1.23 < position[2] < 1.25:
+                result[best] = 0.80
+            return result
+
+        def gate2(stamp, image=frame, x=11.12):
+            detections = detector.detect(image, intrinsics, [x, 2.5, 1.20], [0, 0, 0, 1],
+                                         [0, 0, -0.1], [0, np.pi / 2, 0], image_stamp=stamp)
+            return [g.center for g in detections if (g.kind, g.index) == ("gate", 2)]
+
+        with patch.object(detector, "gate_scores", side_effect=scores), \
+                patch.object(detector, "_gate_gap_has_wall", return_value=False) as blocked:
+            self.assertEqual(gate2(10.0), [])
+            self.assertEqual(gate2(10.2), [center])
+            self.assertEqual(gate2(10.2), [])
+            self.assertEqual(gate2(10.4, np.zeros_like(frame)), [])
+            blocked.return_value = True
+            self.assertEqual(gate2(10.6), [])
+            blocked.return_value = False
+            best = middle - 1
+            self.assertEqual(gate2(10.8), [])
+            best = middle
+            self.assertEqual(gate2(11.0), [])
+            self.assertEqual(gate2(11.2), [center])
+            self.assertEqual(gate2(12.2, x=11.32), [])
 
     def test_gate2_observation_yaw_retry_requires_two_current_images(self):
         detector = PassageDetector()
