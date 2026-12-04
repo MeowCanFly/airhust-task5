@@ -45,6 +45,8 @@ mavros 1.20.1 setpoint_raw.cpp）；节点**不做预转换**，否则双重转�
 | 其他阶段障碍失效 | 忽略柱子内容（墙体/边界仍生效），不悬停 |
 | GATE_CROSS / RING_CROSS（可配） | 低速 `~low_v_max`（默认 0.3 m/s） |
 | GATE_ALIGN/GATE_CROSS/RING_ALIGN/RING_CROSS（`~precise_yaw_states`） | **偏航冻结**为进入该状态时的航向，不追方位角（#13：避免转机头致门/环失锁） |
+| GATE_ALIGN / RING_ALIGN 到达观测点 | XY/z 锚定不动，围绕冻结航向做有界三角偏航扫描，提供物理视野（#13/#47） |
+| 扫描中 goal 改变 / 离开 reached / 状态切换 / 安全保持 | 立即停止扫描；Goal 更新且仍处于 reached 时，须先离开 reached 才允许新扫描 |
 | 导航近目标（水平距离 < `~yaw_freeze_dist`） | 偏航保持当前航向（方位角对小位移敏感，会摆出大角度） |
 | 到达目标（`~reach_tol`） | 悬停保持，等新目标 |
 
@@ -54,6 +56,12 @@ mavros 1.20.1 setpoint_raw.cpp）；节点**不做预转换**，否则双重转�
 **悬停锚定（#13）**：进入安全保持（SAFE_HOLD/超时/失锁/到点等）时，把位置与航向
 **冻结在进入时刻的锚点**，之后逐拍发同一 setpoint，位置闭环主动把漂移拉回锚点；
 不再逐拍追随当前位姿（那会让 setpoint 跟着漂、无拉回力）。恢复导航或收到新目标时清除锚点。
+
+**观测偏航扫描（#13/#47）**：仅 `GATE_ALIGN` / `RING_ALIGN` 且 `cmd.reached=true` 时启用。
+以进入精确状态时冻结的中心航向为 0，按三角轨迹从中心向正侧、再到负侧并返回；
+默认 `±60°`、`20°/s`，覆盖两侧各 60° 用一个扫描周期。位置、高度和水平/垂直速度
+保持在观测点。新 goal、任务状态变化、离开 reached 或任何安全悬停路径都会停止扫描。
+`GATE_CROSS` / `RING_CROSS` 永远不扫描。
 
 ## 算法
 
@@ -115,7 +123,7 @@ scripts/selfcheck.py       集成自检（真实 ROS 传输，逐项 PASS/FAIL�
 launch/avoidance.launch    单独启动，全部参数暴露为 arg
 launch/selfcheck.launch    一键自检（avoidance_node + selfcheck，仅需 roscore）
 tests/test_apf_core.py     44 项核心单测
-tests/test_avoidance_node.py  57 项节点契约单测（ROS 桩，无 roscore）
+tests/test_avoidance_node.py  66 项节点契约单测（ROS 桩，无 roscore）
 tests/test_selfcheck.py    26 项自检单测（判定函数 + mock 消息 + 投递 wiring）
 tests/test_layout_regression.py  上游 100 布局 × 5 航线离线回归
 tests/ros_stubs.py         最小 ROS 桩
@@ -190,6 +198,8 @@ bag 仅含原始 `/livox/lidar` 与位姿，**不含** `/pointcloud/obstacles`�
 | ~low_speed_states | GATE_CROSS,RING_CROSS | 逗号分隔 |
 | ~precise_yaw_states | GATE_ALIGN,GATE_CROSS,RING_ALIGN,RING_CROSS | 偏航冻结状态（#13），逗号分隔 |
 | ~yaw_freeze_dist | 0.6 | 导航近目标偏航冻结距离 m |
+| ~align_yaw_scan_limit_deg | 60 | 观测点偏航扫描半幅；0 关闭，最大 180 |
+| ~align_yaw_scan_rate_deg | 20 | 扫描三角轨迹角速度，度/秒；0 关闭 |
 | ~walls | 见上表 | "xmin,xmax,ymin,ymax[,zmin,zmax];…" |
 | ~bounds | -0.5,16.5,-4,4 | 场地边界 |
 | ~bounds_margin | 0.3 | 边界回复力作用距离 |
@@ -238,11 +248,13 @@ bag 仅含原始 `/livox/lidar` 与位姿，**不含** `/pointcloud/obstacles`�
   及 #11 GNRON 目标近墙可达性：首门对齐经典力平衡陷阱复现、修复后单步收敛与闭环到位、远目标斥力不变；
   首门穿越开口边缘伪平衡复现、修复后越门碰撞盒净空开口 y[1.1,2.0]、闭环到门外目标；
   及 #11 到点口径互锁：宽高度容差复现 z 截断、修复后 z 继续收敛与闭环到位、水平容差不变）。
-- `test_avoidance_node.py`：**57 项通过**（valid 语义、四类输入、超时、锁存目标、
+- `test_avoidance_node.py`：**66 项通过**（valid 语义、四类输入、超时、锁存目标、
   低速、状态保持、type_mask、ENU 直发、边界夹取、**从不创建服务代理**，
   #13 精确阶段偏航冻结/近目标冻结/悬停锚定抗漂移，
+  #13/#47 观测点正反向扫描/±边界反转/位置保持/状态与 goal 取消/无目标，
   #46 障碍输入中断→恢复→续航，及 #80 近距制动、0.2 s 延迟空列表记忆、
   memory 过期恢复、0.6 s 延迟按超时悬停、近邻重新出现/绕行恢复、CROSS-only 作用域）。
+  默认 ±60°/20°/s 的 0.5 s 采样序列：`0,+10,+20,+30,+40,+50,+60,+50,+40...°`。
 - `test_selfcheck.py`：**26 项通过**（判定函数边界、mock 消息 center 字段/valid 语义、
   0.3 m 近距 mock、桩投递 wiring 下三种输入真实驱动节点，及 #46 输入中断/恢复三段 wired 验证）。
 - `test_layout_regression.py`：上游 **100 布局 × 5 航线 = 500/500 通过**，
@@ -265,8 +277,9 @@ PX4 OFFBOARD 时序、seed 42 整机复飞——需在标准 VM 按上文命令�
 3. 门/环结构不建模，精确通过依赖 mission_control 的目标与低速状态。
 4. 只处理圆柱障碍（契约 §3.1），动态障碍不在 v1 范围。
 5. 平面运动假设：从位姿四元数直接取 yaw（RP 很小）；大姿态机动下需改用 tf。
-6. 精确阶段偏航冻结为进入时航向；若任务需要主动对准门/环朝向，由 mission_control
-   通过目标朝向或专门对准段处理，或从 `~precise_yaw_states` 移除相应状态。
+6. 精确阶段默认冻结进入时航向；只有 GATE_ALIGN / RING_ALIGN 的 reached 观测点
+   会执行可配置扫描。GATE_CROSS / RING_CROSS 仍需 mission_control 切换状态后
+   再执行航向变化。
 7. 近邻记忆默认 0.35 s，只覆盖 CROSS_OBSTACLES 的短时漏检；它不是永久障碍地图。
    记忆过期后的有效空列表仍按契约视为正常结果，持续近距离漏检需由感知链路修复。
 8. 近距安全层用 `body_half_width` 的径向圆包络，未建模机体朝向相关的矩形对角；
