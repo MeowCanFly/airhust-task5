@@ -269,6 +269,7 @@ class MissionStateMachine(object):
         self.passage_visible_key = None
         self.passage_visible_count = 0
         self.passage_visible_stamp = None
+        self.gate1_alignment_locked = False
 
         # Recovery and MAVROS service bookkeeping.
         self.resume_state = None
@@ -567,6 +568,9 @@ class MissionStateMachine(object):
                     return
             if self.passage_visible_count < self.config.gate1_visible_cycles:
                 return
+            if not self.gate1_alignment_locked:
+                self.gate1_alignment_locked = True
+                self.logs.append(("info", "Gate 1 precise alignment locked"))
         goal = Goal(
             target.x - self.config.passage_align_distance,
             target.y,
@@ -605,6 +609,8 @@ class MissionStateMachine(object):
         """Allow a nominal approach only before the first gate is observable."""
         if (self.config.passage_mode != "gate"
                 or self.current_passage_index != 1 or self.pose is None):
+            return False
+        if self.gate1_alignment_locked:
             return False
         horizontal = math.hypot(
             self.pose.x - self.config.gate1_observe_x,
