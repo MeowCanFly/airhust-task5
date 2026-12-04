@@ -98,6 +98,8 @@ class MissionConfig:
     hover_duration: float = 3.0
     passage_align_distance: float = 0.8
     passage_cross_distance: float = 0.8
+    obstacle_climb_x: float = 0.5
+    obstacle_cross_height: float = 2.0
     gate1_observe_x: float = 8.05
     gate1_observe_y: float = 2.5
     gate1_observe_z: float = 1.6
@@ -108,7 +110,8 @@ class MissionConfig:
     gate2_observe_z: float = 2.28
     gate2_align_z: float = 1.6
     gate2_visible_cycles: int = 3
-    gate_observation_search_timeout: float = 20.0
+    gate_observation_search_timeout: float = 6.0
+    gate_search_lane_offset: float = 1.0
     pad_search_dwell: float = 1.0
     pad_match_tolerance: float = 0.8
     land_ground_z: float = 0.15
@@ -266,6 +269,7 @@ class MissionStateMachine(object):
         # Progress within the normal mission route.
         self.current_passage_index = 1
         self.hover_since = None
+        self.obstacle_cruise_ready = False
         self.pad_search_index = 0
         self.pad_search_dwell_since = None
         self.qr_category = None
@@ -280,6 +284,7 @@ class MissionStateMachine(object):
         self.gate1_alignment_locked = False
         self.gate2_alignment_locked = False
         self.gate_observation_since = None
+        self.gate_search_index = 0
         self.gate_cross_center = None  # type: Optional[Goal]
 
         # Recovery and MAVROS service bookkeeping.
@@ -530,7 +535,7 @@ class MissionStateMachine(object):
             self._transition(States.CROSS_OBSTACLES, now, "Stable 3 s hover completed")
 
     def _update_cross_obstacles(self, now):
-        """Require fresh valid obstacles and advance until map x reaches 6.5 m."""
+        """Climb clear of the 1.5 m pillars, then advance until map x reaches 6.5 m."""
         sample = self.latest_obstacles
         if sample is None:
             if now - self.state_since > self.config.obstacle_timeout:
@@ -542,6 +547,24 @@ class MissionStateMachine(object):
         if not self._fresh(sample.stamp, now, self.config.obstacle_timeout):
             self._enter_safe_hold("Obstacle input timed out", now)
             return
+        if not self.obstacle_cruise_ready:
+            self._set_goal(Goal(
+                self.config.obstacle_climb_x,
+                0.0,
+                self.config.obstacle_cross_height,
+            ))
+            if not self._at_goal():
+                return
+            self.obstacle_cruise_ready = True
+            self.logs.append((
+                "info",
+                "Obstacle crossing clearance reached at z=%.2f m"
+                % self.config.obstacle_cross_height,
+            ))
+            self._set_goal(
+                Goal(OBSTACLE_EXIT_X, 0.0, self.config.obstacle_cross_height),
+                force=True,
+            )
         if self.pose.x >= OBSTACLE_EXIT_X:
             self.current_passage_index = 1
             if self.config.passage_mode == "gate":
@@ -573,14 +596,24 @@ class MissionStateMachine(object):
                     self.gate_observation_since = now
                     self.logs.append((
                         "info",
-                        "Gate %d observing from hold point"
-                        % self.current_passage_index,
+                        "Gate %d observing from search point %d"
+                        % (self.current_passage_index, self.gate_search_index + 1),
                     ))
                 if (now - self.gate_observation_since
                         <= self.config.gate_observation_search_timeout):
                     return
+                if self.gate_search_index + 1 < 3:
+                    self.gate_search_index += 1
+                    self.gate_observation_since = None
+                    self.logs.append((
+                        "info",
+                        "Gate %d advancing to search point %d"
+                        % (self.current_passage_index, self.gate_search_index + 1),
+                    ))
+                    self._set_goal(self._gate_observation_goal(), force=True)
+                    return
                 self._enter_safe_hold(
-                    "Gate %d observation search timed out at the hold point"
+                    "Gate %d observation search exhausted three safe hold points"
                     % self.current_passage_index,
                     now,
                 )
@@ -590,6 +623,7 @@ class MissionStateMachine(object):
             if observation_pending:
                 self._set_goal(observation_goal)
                 if not self._at_goal():
+                    self.gate_observation_since = None
                     return
             visible_cycles = (
                 self.config.gate1_visible_cycles
@@ -685,18 +719,29 @@ class MissionStateMachine(object):
         if self.config.passage_mode != "gate":
             return None
         if self.current_passage_index == 1:
-            return Goal(
+            base = Goal(
                 self.config.gate1_observe_x,
                 self.config.gate1_observe_y,
                 self.config.gate1_observe_z,
             )
-        if self.current_passage_index == 2:
-            return Goal(
+        elif self.current_passage_index == 2:
+            base = Goal(
                 self.config.gate2_observe_x,
                 self.config.gate2_observe_y,
                 self.config.gate2_observe_z,
             )
-        return None
+        else:
+            return None
+        # The task book fixes the three door lanes at 1 m spacing. Start at
+        # the calibrated centre lane, then visit the two side lanes. These
+        # are geometric search points, never Gazebo/vision truth.
+        offsets = (
+            0.0,
+            -self.config.gate_search_lane_offset,
+            self.config.gate_search_lane_offset,
+        )
+        index = min(max(self.gate_search_index, 0), len(offsets) - 1)
+        return Goal(base.x, base.y + offsets[index], base.z)
 
     def _gate_observation_pending(self):
         """Require complete XYZ at the observation point before precise alignment."""
@@ -837,14 +882,7 @@ class MissionStateMachine(object):
                     batch.stamp, now, self.config.recognition_timeout):
                 continue
             matches = [item for item in batch.items if item.label == expected]
-            matches = [
-                item for item in matches
-                if any(
-                    math.hypot(item.x - x, item.y - y)
-                    <= self.config.pad_match_tolerance
-                    for x, y in PAD_CANDIDATES
-                )
-            ]
+            matches = [item for item in matches if self._pad_item_in_candidate_area(item)]
             if matches:
                 self.pad_target = min(
                     matches,
@@ -878,6 +916,7 @@ class MissionStateMachine(object):
                     batch.stamp, now, self.config.recognition_timeout):
                 continue
             matches = [item for item in batch.items if item.label == expected]
+            matches = [item for item in matches if self._pad_item_in_candidate_area(item)]
             if matches:
                 self.pad_target = matches[0]
                 self._set_goal(Goal(
@@ -891,10 +930,20 @@ class MissionStateMachine(object):
         latest_match = (
             latest is not None and latest.valid
             and self._fresh(latest.stamp, now, self.config.recognition_timeout)
-            and any(item.label == expected for item in latest.items)
+            and any(
+                item.label == expected and self._pad_item_in_candidate_area(item)
+                for item in latest.items
+            )
         )
         if latest_match and self._at_goal():
             self._transition(States.LAND, now, "Matching fresh pad confirmed above target")
+
+    def _pad_item_in_candidate_area(self, item):
+        return any(
+            math.hypot(item.x - x, item.y - y)
+            <= self.config.pad_match_tolerance
+            for x, y in PAD_CANDIDATES
+        )
 
     def _update_land(self, now):
         """Call the land service and enter DONE after a stable ground height."""
@@ -1068,6 +1117,10 @@ class MissionStateMachine(object):
         old_state = self.state
         if not (old_state == States.SAFE_HOLD and new_state == States.GATE_ALIGN):
             self._reset_passage_visibility()
+        if (new_state == States.GATE_ALIGN
+                and old_state in (States.CROSS_OBSTACLES, States.GATE_CROSS)):
+            self.gate_search_index = 0
+            self.gate_observation_since = None
         if new_state == States.SAFE_HOLD:
             self.resume_state = old_state
             self.hold_since = now
@@ -1084,7 +1137,12 @@ class MissionStateMachine(object):
             self.hover_since = None
             self._set_goal(Goal(0.0, 0.0, MISSION_HEIGHT), force=True)
         elif new_state == States.CROSS_OBSTACLES:
-            self._set_goal(Goal(OBSTACLE_EXIT_X, 0.0, MISSION_HEIGHT), force=True)
+            self.obstacle_cruise_ready = False
+            self._set_goal(Goal(
+                self.config.obstacle_climb_x,
+                0.0,
+                self.config.obstacle_cross_height,
+            ), force=True)
         elif new_state in PASSAGE_STATES:
             self._hold_position(force=True)
         elif new_state == States.QR_INSPECT:

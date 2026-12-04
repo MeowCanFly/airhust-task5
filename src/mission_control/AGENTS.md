@@ -32,4 +32,4 @@ SAFE_HOLD。获得新鲜 visible=true 后才允许进入精确对齐和穿越。
 
 ## 上游 seed 支持
 
-`mission.launch` 的 `seed` 已作为私参 `~seed` 传入 `mission_spawner`，`spawn_random.py` 在随机选择前调用 `random.seed(seed)`。因此集成测试可按 seed 精确复现布局：`roslaunch mission_control bringup.launch seed:=<N> gui:=false`。对照两轮启动时，取 `spawn_random.py` 日志中的 `LAYOUT seed=...` 一行即可。
+`mission.launch` 的 `seed` 默认 `-1`，表示由系统随机源选择并记录新布局；显式非负 seed 会传给 `mission_spawner` 并调用 `random.seed(seed)`。因此集成测试可按 seed 精确复现布局：`roslaunch mission_control bringup.launch seed:=<N> gui:=false`。对照两轮启动时，取 `spawn_random.py` 日志中的 `LAYOUT seed=...` 一行即可。

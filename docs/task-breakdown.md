@@ -72,7 +72,7 @@ y_map ≈ y_world + 4 = y_task + 4
 
 ### 3.3 上游环境的注意事项
 
-`mission.launch` 的 `seed` 已通过私参传入 `spawn_random.py`，脚本在随机选择前调用 `random.seed`，同一 seed 的布局可复现（见 #10）。`spawn_random.py` 日志中的 `LAYOUT seed=...` 一行可直接用于两次启动的布局对照。
+`mission.launch` 的 `seed` 默认 `-1`，此时脚本从系统随机源选择并记录新的种子，满足每次启动重新随机；显式非负 seed 通过私参传入 `spawn_random.py` 并调用 `random.seed`，同一 seed 的布局可复现（见 #10、#102）。`spawn_random.py` 日志中的 `LAYOUT seed=...` 一行可直接用于两次启动的布局对照。
 
 随机生成脚本会发布 `/mission/qr_text`，内容是二维码真值。它只能作为测试断言的参照，最终识别与任务控制不得订阅或使用该 topic，否则不能证明视觉解码功能有效。
 
