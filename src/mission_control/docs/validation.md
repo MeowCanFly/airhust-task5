@@ -48,6 +48,12 @@ arg，导致 `44502fe` 的默认条件 seed 42 复飞未能复现限速架次。
 不改避障源码、不改阈值、不改接口契约。本地仅执行 launch XML 解析与 `git diff --check`；
 未执行 `catkin_make` 和 seed 42 实飞，限速对照效果待 VM 验证，不能记为通过。
 
+2026-12-05 门间观测航线：新增首门 `gate1_observe_z=1.60 m` 和第二门观测点
+`(10.48, 2.50, 2.28)`。seed 42 实飞表明 2.20 m 首门观测高度会在 34.650 s 失锁中止，
+1.60 m 时首门于 42.052 s 完成越线并自动前往第二门观测区。Linux VM
+`catkin_make -j2` 通过，`mission_control` 共 41/41 测试通过，GitHub CI 通过。第二门
+只短暂得到 `visible=true`，仍不能记为整机通过。
+
 当前 Windows 环境没有 ROS/Gazebo，Agent 未执行 rostest 或完整仿真。
 2026-12-02 用户在 Linux VM 执行 `catkin_make run_tests_mission_control` 和
 `catkin_test_results`：24 tests，0 errors，0 failures，0 skipped。
@@ -99,6 +105,8 @@ QR/PAD 或任务 DONE。该轮 `live_gazebo`、seed=42 的日志为
 | --- | --- | ---: | --- | --- | --- |
 | 2026-12-02 | `8e2d4f3` | 42 | `live_gazebo` | FAIL | PX4 尚未 ready 时 arming 连续失败 3 次，进入 ABORT；同时 `/livox/lidar` 无输入 |
 | 2026-12-02 | `8e2d4f3` + `65fa403` | 42 | `live_gazebo` | PARTIAL | 起飞、悬停和柱区推进已通过；GATE_ALIGN 无 `gate/1` 跟踪目标，进入 SAFE_HOLD/ABORT |
+| 2026-12-05 | `0c74c4b` | 42 | `live_gazebo` | FAIL | 29.602 s gate/1 失锁；34.650 s SAFE_HOLD 超时 ABORT，未进入 GATE_CROSS |
+| 2026-12-05 | `d7ab4d4` | 42 | `live_gazebo` | PARTIAL | 42.052 s 首门越线并到达第二门观测区；gate/2 单帧可见后失锁，50.003 s ABORT |
 
 日志目录：`/home/airhust/.ros/log/68628af8-ee43-11f1-999b-9145f61c4a17/`。
 该轮还触发了视觉依赖运行时 AutoUpdate；干净验收环境应先预装依赖并重启，不得依赖运行时安装。
@@ -120,6 +128,13 @@ ray 传感器补充 `<always_on>true</always_on>`。实测 `/livox/lidar` 约 9.
 本轮日志目录：`/home/airhust/.ros/log/246a68ae-ee46-11f1-999b-9145f61c4a17/`。
 输入 bag：`~/airhust_data/integration/seed42_gate_inputs.bag`（约 29.3 MB，含图像、
 CameraInfo、MAVROS 位姿、门目标和任务状态；不提交 Git）。
+
+2026-12-05 的首门观测高度对照已完成上述第一个阻断：1.60 m 首门观测高度使 seed 42
+在 42.052 s 完成第一门越线交接，并自动前往第二门观测区。第二门在 44.738 s
+出现一帧 `visible=true`，44.938 s 变为 `visible=false`，没有取得连续 3 帧，因此
+50.003 s ABORT。证据包：
+[issue78-seed42-gate2-visibility-20261205.tar.gz](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/issue78-seed42-gate2-visibility-20261205.tar.gz)，
+SHA-256 `6a6677cca5fd5220e37574d25b3bf78e3e6a431181299dbf7b0017234e75b7f5`。
 
 ### 复现命令
 
