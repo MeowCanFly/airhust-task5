@@ -18,6 +18,7 @@ GATE_SCORE_MIN = 0.52
 GATE_MARGIN_MIN = 0.10
 GATE1_APPROACH_YAW = tuple(rpy_to_matrix((0.0, 0.0, radians(angle)))
                            for angle in (-3.0, -2.25, -1.5, 1.5, 2.25, 3.0))
+GATE1_CROSS_YAW = np.array([rpy_to_matrix((0.0, 0.0, radians(angle))) for angle in range(-6, 7)])
 GATE2_APPROACH_PITCH = rpy_to_matrix((0.0, radians(-1.30), 0.0))
 GATE_GAP_X, GATE_GAP_Y = np.meshgrid(
     np.linspace(-0.23, 0.23, 19), np.linspace(-0.34, 0.34, 29), indexing="ij"
@@ -187,6 +188,9 @@ class PassageDetector:
             if image_stamp is not None:
                 gate = self._detect_gate_nearby(index, gate, image_stamp, previous_stamp,
                                                 gray, matrix, camera_position, map_from_optical, project)
+                if index == 1 and gate is None and image_stamp != previous_stamp:
+                    gate = self._recover_gate1_cross(image_stamp, camera_position, map_from_optical,
+                                                     project)
             if gate is not None:
                 detections.append(gate)
 
@@ -210,18 +214,24 @@ class PassageDetector:
                     detections.append(PassageDetection("ring", 1, center, confidence))
         return detections
 
-    def _near_gate_anchor(self, index, stamp, position):
+    def _gate_approach_reference(self, index, stamp, max_age):
         # Start with two distinct approach images. Their estimates only constrain
         # the search region and cannot produce a detection by themselves.
         history = self.gate_approach_observations[index - 1]
-        recent = [(x, y) for seen, x, y in history if 0 < stamp - seen <= 12.0]
+        recent = [(x, y) for seen, x, y in history if 0 < stamp - seen <= max_age]
         if len(recent) < 2:
             return None
         xs, lanes = np.asarray(recent).T
         lane = lanes[0]
         if np.any(lanes != lane) or np.ptp(xs) > 0.08:
             return None
-        reference_x = float(np.median(xs))
+        return float(np.median(xs)), lane
+
+    def _near_gate_anchor(self, index, stamp, position):
+        reference = self._gate_approach_reference(index, stamp, max_age=12.0)
+        if reference is None:
+            return None
+        reference_x, lane = reference
         approach_range = 0.28 if index == 1 else 0.23
         # Both inner wall ends can still be fitted from behind the second
         # middle opening when the two long ground edges no longer match.
@@ -229,7 +239,7 @@ class PassageDetector:
         dx = position[0] - reference_x
         if not -approach_range <= dx <= departure_range or abs(position[1] - lane) > 0.35:
             return None
-        return reference_x, lane
+        return reference
 
     def _detect_gate_nearby(self, index, gate, stamp, previous_stamp, gray, matrix,
                             position, rotation, distances):
@@ -281,6 +291,46 @@ class PassageDetector:
         current = self._fit_gate1_approach(position, rotation, distances)
         self.gate1_approach_observation = (stamp, current) if current is not None else None
         return self._confirmed_gate_observation(previous, stamp, current)
+
+    def _recover_gate1_cross(self, stamp, position, rotation, distances):
+        reference = self._gate_approach_reference(1, stamp, max_age=7.0)
+        if reference is None:
+            return None
+        reference_x, lane = reference
+        middle = self.offset[1] - 1.5
+        if (lane == middle or not 0.20 <= reference_x - position[0] <= 0.65
+                or abs(position[1] - lane) > 0.75):
+            return None
+
+        # Use normal observations to constrain the plane. Every lane competes
+        # under the same yaw hypotheses and must be supported by the current image.
+        centers = self.gate_centers[0] + self.offset
+        centers = centers[np.abs(centers[:, 0] - reference_x) <= 0.10]
+        rivals = centers[:, 1] != lane
+        rotations = GATE1_CROSS_YAW @ rotation
+        candidates = np.tile(centers, (len(rotations), 1))
+        repeated = np.repeat(rotations, len(centers), axis=0)
+
+        def sample(points):
+            return distances(points, position, repeated)
+
+        scores = self.gate_scores(candidates, position, sample).reshape(len(rotations), len(centers))
+        row, col = np.unravel_index(np.where(rivals, -np.inf, scores).argmax(), scores.shape)
+        score = float(scores[row, col])
+        if score < 0.70 or score - scores[:, rivals].max() < GATE_MARGIN_MIN:
+            return None
+
+        def corrected(points):
+            return distances(points, position, rotations[row])
+
+        center = centers[col]
+        # A short unmasked edge can score highly by itself. Require at least
+        # three quarters of the front wall-foot samples to be observable.
+        wall_y = lane + np.sign(middle - lane) * np.linspace(0.53, 1.18, 24)
+        wall = np.column_stack((np.full(24, center[0] - 0.10), wall_y, np.full(24, self.offset[2])))
+        if np.isfinite(corrected(wall[None, :])).sum() < 18 or self._gate_gap_has_wall(center, corrected):
+            return None
+        return PassageDetection("gate", 1, tuple(center), score)
 
     def _fit_gate1_approach(self, position, rotation, distances):
         centers = self.gate_centers[0] + self.offset
