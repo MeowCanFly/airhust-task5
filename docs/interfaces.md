@@ -62,7 +62,7 @@
 - `kind` 使用 `PassageTarget.KIND_GATE` 或 `PassageTarget.KIND_RING`。
 - 门按 map x 从小到大编号为 `index=1`、`index=2`，方环固定为 `index=1`。同一数组中 `kind + index` 必须唯一。
 - `pose.position` 为通道中心的 map 估计位置。`pose.orientation` 的局部 `+x` 轴指向期望通过方向，主线为 map `+x`。
-- `visible=true` 表示当前周期有可靠观测。`visible=false` 时 pose 只能作为历史估计，状态机不得进入或继续精确通过。
+- `visible=true` 表示当前周期有可靠观测。`visible=false` 时 pose 只能作为历史估计，状态机不得开始或重试观测搜索。若已在安全观测点取得连续可见，状态机可锁存该次中心，先移动到门前固定对齐点，再执行一次有界 `CROSS`；视觉数组本身仍须有效且未超时，横向/高度离开容差立即停止。
 - 置信度范围为 0 到 1。目标切换时必须保持 kind 和 index 稳定，不得在相邻帧交换两道门的 ID。
 
 ## 4. 状态机契约
@@ -76,9 +76,9 @@
 | HOVER_3S | 在 1.2 m 稳定悬停 3 秒，然后进入 CROSS_OBSTACLES |
 | CROSS_OBSTACLES | 穿越柱区，越过 map `x=6.5` 后进入所选门或环流程 |
 | GATE_ALIGN | 对准当前 index 的门中心，两道门依次执行 |
-| GATE_CROSS | 低速沿目标局部 `+x` 通过当前门，完成后进入下一道门或 QR_INSPECT |
+| GATE_CROSS | 对齐后锁存门外中心，低速沿门局部 `+x` 完成有界穿越；近平面短暂失锁不更新位姿，完成后进入下一道门或 QR_INSPECT |
 | RING_ALIGN | 对准方环中心，有效对准后进入 RING_CROSS |
-| RING_CROSS | 低速通过方环，完成后进入 QR_INSPECT |
+| RING_CROSS | 对齐后锁存环心，低速完成有界穿越；近平面短暂失锁不更新位姿，完成后进入 QR_INSPECT |
 | RETURN_CORRIDOR | 可选加分流程，经跳关通道返回并完成另一项，默认关闭 |
 | QR_INSPECT | 在二维码上方等待同一 `qr:*` 标签连续 3 个有效周期，随后确定目标图片 |
 | PAD_SEARCH | 按三个图片候选点搜索 `pad:<二维码类别>`，找到后进入 PAD_APPROACH |

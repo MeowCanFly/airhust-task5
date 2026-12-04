@@ -27,7 +27,7 @@
     <arg name="interactive" default="true"/>
     <!-- 随机布置 -->
     <arg name="randomize" default="true"/>
-    <arg name="seed" default="0"/>
+    <arg name="seed" default="-1"/>
 
     <env name="GAZEBO_MODEL_PATH" value="$(find airhust_complete_mission)/models:$(optenv GAZEBO_MODEL_PATH)" />
 

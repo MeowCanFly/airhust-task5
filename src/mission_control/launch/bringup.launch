@@ -1,6 +1,6 @@
 <launch>
     <!-- 完整任务入口：地图仿真 + 各功能节点 -->
-    <arg name="seed" default="0"/>
+    <arg name="seed" default="-1"/>
     <arg name="gui" default="true"/>
     <arg name="interactive" default="false"/>
     <arg name="enable_vision" default="true"/>
@@ -12,14 +12,21 @@
     <arg name="gate1_observe_x" default="8.05"/>
     <arg name="gate1_observe_y" default="2.5"/>
     <arg name="gate1_observe_z" default="1.6"/>
+    <arg name="gate1_search_z" default="2.28"/>
     <arg name="gate1_align_z" default="1.6"/>
     <arg name="gate2_observe_x" default="10.48"/>
     <arg name="gate2_observe_y" default="2.5"/>
     <arg name="gate2_observe_z" default="2.28"/>
+    <arg name="gate2_search_z" default="1.6"/>
     <arg name="gate2_align_z" default="1.6"/>
     <arg name="gate1_visible_cycles" default="3"/>
     <arg name="gate2_visible_cycles" default="3"/>
-    <arg name="gate_observation_search_timeout" default="20.0"/>
+    <arg name="gate_observation_search_timeout" default="6.0"/>
+    <arg name="gate_search_lane_offset" default="1.0"/>
+    <arg name="obstacle_climb_x" default="0.5"/>
+    <arg name="obstacle_cross_height" default="2.0"/>
+    <arg name="safe_hold_abort_timeout" default="15.0"/>
+    <arg name="avoidance_low_v_max" default="0.20"/>
     <arg name="pad_match_tolerance" default="0.8"/>
 
     <include file="$(find airhust_complete_mission)/launch/mission.launch">
@@ -33,6 +40,7 @@
     <include file="$(find planning_avoidance)/launch/avoidance.launch">
         <arg name="max_z" value="$(arg avoidance_max_z)"/>
         <arg name="low_speed_states" value="$(arg low_speed_states)"/>
+        <arg name="low_v_max" value="$(arg avoidance_low_v_max)"/>
     </include>
 
     <node pkg="mission_control" type="mission_node.py" name="mission_control" output="screen">
@@ -43,14 +51,20 @@
         <param name="gate1_observe_x" value="$(arg gate1_observe_x)"/>
         <param name="gate1_observe_y" value="$(arg gate1_observe_y)"/>
         <param name="gate1_observe_z" value="$(arg gate1_observe_z)"/>
+        <param name="gate1_search_z" value="$(arg gate1_search_z)"/>
         <param name="gate1_align_z" value="$(arg gate1_align_z)"/>
         <param name="gate2_observe_x" value="$(arg gate2_observe_x)"/>
         <param name="gate2_observe_y" value="$(arg gate2_observe_y)"/>
         <param name="gate2_observe_z" value="$(arg gate2_observe_z)"/>
+        <param name="gate2_search_z" value="$(arg gate2_search_z)"/>
         <param name="gate2_align_z" value="$(arg gate2_align_z)"/>
         <param name="gate1_visible_cycles" value="$(arg gate1_visible_cycles)"/>
         <param name="gate2_visible_cycles" value="$(arg gate2_visible_cycles)"/>
         <param name="gate_observation_search_timeout" value="$(arg gate_observation_search_timeout)"/>
+        <param name="gate_search_lane_offset" value="$(arg gate_search_lane_offset)"/>
+        <param name="obstacle_climb_x" value="$(arg obstacle_climb_x)"/>
+        <param name="obstacle_cross_height" value="$(arg obstacle_cross_height)"/>
+        <param name="safe_hold_abort_timeout" value="$(arg safe_hold_abort_timeout)"/>
         <param name="pad_match_tolerance" value="$(arg pad_match_tolerance)"/>
     </node>
 </launch>

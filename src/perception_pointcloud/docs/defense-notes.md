@@ -91,9 +91,9 @@ CustomMsg
 具体实时与 rosbag 指标见上方 README 的“2026-12-01 虚拟机验收”、
 “2026-12-04 seed 42 移动过柱区回归”和“实时 Gazebo 静态验收”。
 
-集成验收口径按协调线程 `01a242a4-9d6b-7560-9938-2e3056ef7112` 同步记录：
-当前集成审计基于 `cb197bd`，三 seed 仍为 **1/3**；seed 42 是历史 PASS，
-seed 7 与 seed 2026 尚未完成。不得把历史 seed 42 通过表述为当前代码复飞。
+最终集成候选 `cdda418` 已完成 seed 42、7、2026 三 seed **3/3**；三 seed 均越过柱区，
+Gazebo 真值几何复核柱体净空均大于 0.59 m。详细证据见
+`src/mission_control/docs/validation.md`。
 
 ## 5. 学习体会
 

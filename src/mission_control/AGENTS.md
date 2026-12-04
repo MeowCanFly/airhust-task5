@@ -15,9 +15,9 @@
 所有计时使用 ROS time。门环或图片结果过期后不得继续推进；SAFE_HOLD 恢复必须重新检查
 当前输入有效。点云失效由本节点进入 SAFE_HOLD，避障节点依据 `/mission/state` 安全悬停。
 新增阈值必须注册为 ROS 私参，并在 README 写明默认值和依据。
-首门观测接近只能使用已登记的 map 参数目标，不得读取 Gazebo 真值。只允许在视觉流有效但
-首门尚未跟踪时接近观测点；visible=false、输入超时、无效输入或到位仍无目标时必须
-SAFE_HOLD。获得新鲜 visible=true 后才允许进入精确对齐和穿越。
+首门搜索只能使用已登记的 map 参数目标，不得读取 Gazebo 真值。视觉流有效时，目标缺失或
+visible=false 只表示不能用当前位姿精确通过，可按固定门道几何继续搜索；输入超时、无效输入
+或六点搜索耗尽时必须 SAFE_HOLD。获得新鲜 visible=true 后才允许进入精确对齐和穿越。
 首门观测点到位必须同时满足 XY 与 Z 容差，仅越过观测点 x 不算到位；水平超差时
 即使 x 已越过观测点也必须保持观测中，不得提前切精确对齐。精确对齐和 SAFE_HOLD 恢复使用
 `gate1_visible_cycles` 个不同时间戳的连续可见观测，默认 3 帧；不得用单帧可见或重复时间戳
@@ -32,4 +32,4 @@ SAFE_HOLD。获得新鲜 visible=true 后才允许进入精确对齐和穿越。
 
 ## 上游 seed 支持
 
-`mission.launch` 的 `seed` 已作为私参 `~seed` 传入 `mission_spawner`，`spawn_random.py` 在随机选择前调用 `random.seed(seed)`。因此集成测试可按 seed 精确复现布局：`roslaunch mission_control bringup.launch seed:=<N> gui:=false`。对照两轮启动时，取 `spawn_random.py` 日志中的 `LAYOUT seed=...` 一行即可。
+`mission.launch` 的 `seed` 默认 `-1`，表示由系统随机源选择并记录新布局；显式非负 seed 会传给 `mission_spawner` 并调用 `random.seed(seed)`。因此集成测试可按 seed 精确复现布局：`roslaunch mission_control bringup.launch seed:=<N> gui:=false`。对照两轮启动时，取 `spawn_random.py` 日志中的 `LAYOUT seed=...` 一行即可。
