@@ -70,7 +70,7 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
   未到当前搜索航点前失锁仍立即停止。
 - `ALIGN` 尚未提交时门环不可见、输入超时或消息无效则撤下目标并 `SAFE_HOLD`。
   稳定观测提交后，只移动门前固定对齐点；视觉数组仍须持续有效/新鲜。
-  `CROSS` 使用锁存中心沿 `+x` 前进固定距离；横向超过 0.28 m 或高度超过既有容差
+  `CROSS` 使用锁存中心沿 `+x` 前进固定距离；横向超过 0.35 m 或高度超过既有容差
   立即安全悬停。#103。
 - QR 必须在二维码上方以不同图像时间戳连续出现 3 个有效周期；空数组会中断连续计数，但属于正常输入。
 - `PAD_SEARCH` 依次访问三个候选点，只有 `pad:<QR类别>` 能进入 `PAD_APPROACH`。
@@ -96,7 +96,7 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
 | `service_retry_interval` / `service_max_failures` (1.0 s / 3，bringup 最大失败数为 10) | 限制服务重试频率，连续失败转入 ABORT；bringup 允许 PX4 完成 home/EKF 初始化 |
 | `position_xy_tolerance` / `position_z_tolerance` (0.25 / 0.15 m) | 起飞、悬停、对齐和接近共用的初始工程容差 |
 | `passage_align_distance` / `passage_cross_distance` (0.8 / 0.8 m) | 对齐距离落在视觉已采样的门前 0.5–1.0 m 区间；穿越距离待闭环调参 |
-| `passage_cross_lateral_tolerance` (0.28 m) | 对齐后穿越的横向窗口；机头固定 0° 时覆盖实测控制波动，同时限制在 0.235 m 机体半宽内 |
+| `passage_cross_lateral_tolerance` (0.35 m) | 对齐后穿越的横向窗口；覆盖门区静态推力造成的实测约 0.29 m 瞬态偏差，超过即悬停 |
 | `obstacle_climb_x` / `obstacle_cross_height` (0.5 / 2.0 m) | 在进入柱区前完成高度转换；高于任务书 1.5 m 柱顶并按 0.10 m 高度容差保留约 0.35 m 最坏净空 |
 | `gate1_observe_x/y/z` (8.05 / 2.50 / 1.60 m) | seed 42 实飞验证的首门观测点；2.20 m 会让下降过程快速失锁 |
 | `gate2_observe_x/y/z` (10.48 / 2.50 / 2.28 m) | 首门越线后 gate/2 未入画时的接近点，来自门 2 隔离段验证 |

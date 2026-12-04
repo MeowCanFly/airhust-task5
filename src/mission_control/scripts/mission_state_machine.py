@@ -98,7 +98,7 @@ class MissionConfig:
     hover_duration: float = 3.0
     passage_align_distance: float = 0.8
     passage_cross_distance: float = 0.8
-    passage_cross_lateral_tolerance: float = 0.28
+    passage_cross_lateral_tolerance: float = 0.35
     obstacle_climb_x: float = 0.5
     obstacle_cross_height: float = 2.0
     gate1_observe_x: float = 8.05

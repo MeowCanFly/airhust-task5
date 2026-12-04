@@ -875,6 +875,22 @@ class StateMachineTest(unittest.TestCase):
         update(machine, 10.8)
         self.assertEqual(machine.state, States.SAFE_HOLD)
 
+    def test_gate_cross_window_covers_static_wall_transient(self):
+        machine = focused_machine(States.GATE_CROSS)
+        common_inputs(machine, 10.1, pose=(8.0, -2.2, 1.6))
+        machine.add_passage_targets(PassageBatch(
+            stamp=10.1, received=10.1, frame_id="map", targets=[]
+        ))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.GATE_CROSS)
+
+        common_inputs(machine, 10.2, pose=(8.0, -2.14, 1.6))
+        machine.add_passage_targets(PassageBatch(
+            stamp=10.2, received=10.2, frame_id="map", targets=[]
+        ))
+        update(machine, 10.2)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+
     def test_ring_cross_continues_from_committed_center_when_target_hides(self):
         machine = focused_machine(States.RING_CROSS, passage_mode="ring")
         common_inputs(machine, 10.1, pose=(8.0, -4.5, 1.2))
