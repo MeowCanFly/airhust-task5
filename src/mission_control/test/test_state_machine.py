@@ -112,7 +112,7 @@ def focused_machine(state, passage_mode="gate", qr_category="doubao", initial_po
     elif state == States.GATE_ALIGN:
         pose = (7.8, -2.5, 1.6)
     elif state == States.GATE_CROSS:
-        pose = (7.8, -2.5, 1.0)
+        pose = (7.8, -2.5, 1.6)
     elif state in (States.RING_ALIGN, States.RING_CROSS):
         pose = (8.0, -4.5, 1.2)
     else:
@@ -129,88 +129,79 @@ def focused_machine(state, passage_mode="gate", qr_category="doubao", initial_po
         )
     common_inputs(machine, 10.0, pose=pose)
     machine._transition(state, 10.0, "test setup")
+    if state == States.GATE_CROSS:
+        machine.gate_cross_center = Goal(8.6, -2.5, 1.6)
+    elif state == States.RING_CROSS:
+        machine.gate_cross_center = Goal(8.8, -4.5, 1.2)
     return machine
 
 
 class StateMachineTest(unittest.TestCase):
-    def test_gate_safe_hold_handoff_requires_clearance_and_fresh_inputs(self):
+    def test_gate_safe_hold_handoff_requires_bounded_clearance(self):
         cases = (
-            ("clear with fresh empty vision batch", (8.95, -2.5, 1.0), True, True, True, True),
-            ("still before gate", (8.55, -2.5, 1.0), True, True, True, False),
-            ("too close to plane", (8.75, -2.5, 1.0), True, True, True, False),
-            ("outside lateral tolerance", (8.95, -2.1, 1.0), True, True, True, False),
-            ("outside height tolerance", (8.95, -2.5, 0.8), True, True, True, False),
-            ("obstacle stream invalid", (8.95, -2.5, 1.0), True, False, True, False),
-            ("vision stream stalled", (8.95, -2.5, 1.0), False, True, True, False),
-            ("offboard lost", (8.95, -2.5, 1.0), True, True, False, False),
+            ("clear committed pose", (8.95, -2.5, 1.6), True, True, "next"),
+            ("still before gate", (8.55, -2.5, 1.6), True, True, "resume"),
+            ("too close to plane", (8.75, -2.5, 1.6), True, True, "resume"),
+            ("outside lateral window", (8.95, -2.1, 1.6), True, True, "hold"),
+            ("outside height window", (8.95, -2.5, 1.3), True, True, "hold"),
+            ("vision stream stalled", (8.95, -2.5, 1.6), False, True, "hold"),
+            ("offboard lost", (8.95, -2.5, 1.6), True, False, "hold"),
         )
-        for name, pose, vision_fresh, obstacles_valid, offboard, crossed in cases:
+        for name, pose, vision_fresh, offboard, expected in cases:
             with self.subTest(name=name):
-                observation = (8.05, 2.5, 1.6)
-                machine = focused_machine(States.GATE_ALIGN, initial_pose=observation)
-                machine.config.max_position_jump = 6.0  # Skip travel between test waypoints.
-                for stamp in (10.1, 10.2, 10.3):
-                    common_inputs(machine, stamp, pose=observation)
-                    machine.add_passage_targets(passage(stamp))
-                    update(machine, stamp)
-                common_inputs(machine, 10.4, pose=(7.8, -2.5, 1.6))
-                machine.add_passage_targets(passage(10.4))
-                update(machine, 10.4)
-                self.assertEqual(machine.state, States.GATE_CROSS)
-
-                common_inputs(machine, 10.5, pose=(8.1, -2.5, 1.0))
-                machine.add_passage_targets(passage(10.5, visible=False))
-                update(machine, 10.5)
+                machine = focused_machine(States.GATE_CROSS)
+                common_inputs(machine, 10.1, pose=(7.8, -1.9, 1.6))
+                machine.add_passage_targets(PassageBatch(
+                    stamp=10.1, received=10.1, frame_id="map", targets=[]
+                ))
+                update(machine, 10.1)
                 self.assertEqual(machine.state, States.SAFE_HOLD)
                 held_goal = machine.goal
 
                 now = 11.2
-                common_inputs(machine, now, pose=pose,
-                              mode="OFFBOARD" if offboard else "POSCTL")
+                common_inputs(
+                    machine,
+                    now,
+                    pose=pose,
+                    mode="OFFBOARD" if offboard else "POSCTL",
+                )
                 if vision_fresh:
                     machine.add_passage_targets(PassageBatch(now, now, "map"))
-                machine.add_obstacles(obstacles(now, valid=obstacles_valid))
                 update(machine, now)
-                if crossed:
+                if expected == "next":
                     self.assertEqual(machine.state, States.GATE_ALIGN)
                     self.assertEqual(machine.current_passage_index, 2)
                     self.assertEqual(machine.goal, Goal(*pose))
+                elif expected == "resume":
+                    self.assertEqual(machine.state, States.GATE_CROSS)
+                    self.assertEqual(machine.current_passage_index, 1)
                 else:
                     self.assertEqual(machine.state, States.SAFE_HOLD)
                     self.assertEqual(machine.current_passage_index, 1)
                     self.assertEqual(machine.goal, held_goal)
 
-    def test_gate2_safe_hold_handoff_requires_clearance_and_fresh_inputs(self):
+    def test_gate2_safe_hold_handoff_requires_bounded_clearance(self):
         cases = (
-            ("clear with fresh empty vision batch", (11.8, -1.5, 1.0), True, True, True, True),
-            ("still before gate", (11.6, -1.5, 1.0), True, True, True, False),
-            ("too close to plane", (11.7, -1.5, 1.0), True, True, True, False),
-            ("outside lateral tolerance", (11.8, -1.1, 1.0), True, True, True, False),
-            ("outside height tolerance", (11.8, -1.5, 0.8), True, True, True, False),
-            ("obstacle stream invalid", (11.8, -1.5, 1.0), True, False, True, False),
-            ("vision stream stalled", (11.8, -1.5, 1.0), False, True, True, False),
-            ("offboard lost", (11.8, -1.5, 1.0), True, True, False, False),
+            ("clear committed pose", (11.8, -1.5, 1.6), True, True, "next"),
+            ("still before gate", (11.6, -1.5, 1.6), True, True, "resume"),
+            ("too close to plane", (11.7, -1.5, 1.6), True, True, "resume"),
+            ("outside lateral window", (11.8, -1.1, 1.6), True, True, "hold"),
+            ("outside height window", (11.8, -1.5, 1.3), True, True, "hold"),
+            ("vision stream stalled", (11.8, -1.5, 1.6), False, True, "hold"),
+            ("offboard lost", (11.8, -1.5, 1.6), True, False, "hold"),
         )
-        for name, pose, vision_fresh, obstacles_valid, offboard, crossed in cases:
+        for name, pose, vision_fresh, offboard, expected in cases:
             with self.subTest(name=name):
-                alignment = (10.7, -1.5, 1.6)
                 machine = focused_machine(
-                    States.GATE_ALIGN, initial_pose=alignment
+                    States.GATE_CROSS, initial_pose=(10.7, -1.5, 1.6)
                 )
                 machine.current_passage_index = 2
-                machine.gate2_alignment_locked = True
-                machine._transition(States.GATE_ALIGN, 10.0, "test gate 2 setup")
-                for stamp in (10.1, 10.2, 10.3):
-                    machine.add_passage_targets(passage(stamp, index=2))
-                    common_inputs(machine, stamp, pose=alignment)
-                    update(machine, stamp)
-                self.assertEqual(machine.state, States.GATE_CROSS)
-
-                common_inputs(machine, 10.4, pose=(11.1, -1.5, 1.0))
-                machine.add_passage_targets(
-                    passage(10.4, index=2, visible=False)
-                )
-                update(machine, 10.4)
+                machine.gate_cross_center = Goal(11.5, -1.5, 1.6)
+                common_inputs(machine, 10.1, pose=(11.1, -0.9, 1.6))
+                machine.add_passage_targets(PassageBatch(
+                    stamp=10.1, received=10.1, frame_id="map", targets=[]
+                ))
+                update(machine, 10.1)
                 self.assertEqual(machine.state, States.SAFE_HOLD)
                 held_goal = machine.goal
 
@@ -223,12 +214,14 @@ class StateMachineTest(unittest.TestCase):
                 )
                 if vision_fresh:
                     machine.add_passage_targets(PassageBatch(now, now, "map"))
-                machine.add_obstacles(obstacles(now, valid=obstacles_valid))
                 update(machine, now)
-                if crossed:
+                if expected == "next":
                     self.assertEqual(machine.state, States.QR_INSPECT)
                     self.assertIsNone(machine.gate_cross_center)
                     self.assertEqual(machine.goal, Goal(13.0, 0.0, 1.2))
+                elif expected == "resume":
+                    self.assertEqual(machine.state, States.GATE_CROSS)
+                    self.assertEqual(machine.current_passage_index, 2)
                 else:
                     self.assertEqual(machine.state, States.SAFE_HOLD)
                     self.assertEqual(machine.current_passage_index, 2)
@@ -313,14 +306,14 @@ class StateMachineTest(unittest.TestCase):
         self.assertEqual(machine.state, States.GATE_CROSS)
 
         now += 0.1
-        common_inputs(machine, now, pose=(9.4, -2.5, 1.0))
+        common_inputs(machine, now, pose=(9.4, -2.5, 1.6))
         machine.add_passage_targets(passage(now, index=1))
         update(machine, now)
         self.assertEqual(machine.state, States.GATE_ALIGN)
         self.assertEqual(machine.current_passage_index, 2)
 
         now += 0.1
-        common_inputs(machine, now, pose=(9.4, -2.5, 1.0))
+        common_inputs(machine, now, pose=(9.4, -2.5, 1.6))
         machine.add_passage_targets(PassageBatch(
             stamp=now, received=now, frame_id="map", targets=[]
         ))
@@ -342,7 +335,7 @@ class StateMachineTest(unittest.TestCase):
         self.assertEqual(machine.state, States.GATE_CROSS)
 
         now += 0.1
-        common_inputs(machine, now, pose=(12.3, -1.5, 1.0))
+        common_inputs(machine, now, pose=(12.3, -1.5, 1.6))
         machine.add_passage_targets(passage(now, index=2))
         update(machine, now)
         self.assertEqual(machine.state, States.QR_INSPECT)
@@ -521,24 +514,19 @@ class StateMachineTest(unittest.TestCase):
         update(machine, 10.1)
         self.assertEqual(machine.state, States.LAND)
 
-    def test_gate_cross_stops_on_invisible_target_and_recovers_fresh(self):
+    def test_gate_cross_continues_from_committed_center_when_target_hides(self):
         machine = focused_machine(States.GATE_CROSS)
-        common_inputs(machine, 10.1, pose=(7.8, -2.5, 1.0))
+        common_inputs(machine, 10.1, pose=(7.8, -2.5, 1.6))
         machine.add_passage_targets(passage(10.1, visible=True))
         update(machine, 10.1)
         self.assertEqual(machine.state, States.GATE_CROSS)
         self.assertEqual(machine.goal.x, 9.4)
 
-        common_inputs(machine, 10.2, pose=(7.8, -2.5, 1.0))
+        common_inputs(machine, 10.2, pose=(7.8, -2.5, 1.6))
         machine.add_passage_targets(passage(10.2, visible=False))
         update(machine, 10.2)
-        self.assertEqual(machine.state, States.SAFE_HOLD)
-        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.0))
-
-        common_inputs(machine, 10.3, pose=(7.8, -2.5, 1.0))
-        machine.add_passage_targets(passage(10.3, visible=True))
-        update(machine, 10.3)
         self.assertEqual(machine.state, States.GATE_CROSS)
+        self.assertEqual(machine.goal, Goal(9.4, -2.5, 1.6))
 
     def test_gate1_untracked_advances_to_observation_point(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(6.5, 0.0, 1.2))
@@ -588,6 +576,11 @@ class StateMachineTest(unittest.TestCase):
         ))
         update(machine, 10.1)
         self.assertEqual(machine.state, States.GATE_ALIGN)
+        for stamp, visible in ((10.2, True), (10.3, False)):
+            common_inputs(machine, stamp, pose=(8.05, 2.5, 1.6))
+            machine.add_passage_targets(passage(stamp, index=1, visible=visible))
+            update(machine, stamp)
+            self.assertIsNotNone(machine.gate_observation_since)
 
         now = 10.1 + machine.config.gate_observation_search_timeout + 0.1
         common_inputs(machine, now, pose=(8.05, 2.5, 1.6))
@@ -858,14 +851,14 @@ class StateMachineTest(unittest.TestCase):
 
     def test_gate_cross_stops_on_target_timeout(self):
         machine = focused_machine(States.GATE_CROSS)
-        common_inputs(machine, 10.1, pose=(7.8, -2.5, 1.0))
+        common_inputs(machine, 10.1, pose=(7.8, -2.5, 1.6))
         update(machine, 10.1)
         self.assertEqual(machine.state, States.GATE_CROSS)
-        common_inputs(machine, 10.8, pose=(7.8, -2.5, 1.0))
+        common_inputs(machine, 10.8, pose=(7.8, -2.5, 1.6))
         update(machine, 10.8)
         self.assertEqual(machine.state, States.SAFE_HOLD)
 
-    def test_ring_cross_stops_on_invisible_target(self):
+    def test_ring_cross_continues_from_committed_center_when_target_hides(self):
         machine = focused_machine(States.RING_CROSS, passage_mode="ring")
         common_inputs(machine, 10.1, pose=(8.0, -4.5, 1.2))
         machine.add_passage_targets(passage(10.1, kind="ring", visible=True))
@@ -874,8 +867,9 @@ class StateMachineTest(unittest.TestCase):
         common_inputs(machine, 10.2, pose=(8.0, -4.5, 1.2))
         machine.add_passage_targets(passage(10.2, kind="ring", visible=False))
         update(machine, 10.2)
-        self.assertEqual(machine.state, States.SAFE_HOLD)
-        self.assertEqual(machine.resume_state, States.RING_CROSS)
+        self.assertEqual(machine.state, States.RING_CROSS)
+        self.assertAlmostEqual(machine.goal.x, 9.6)
+        self.assertEqual((machine.goal.y, machine.goal.z), (-4.5, 1.2))
 
     def test_ring_cross_stops_on_target_timeout(self):
         machine = focused_machine(States.RING_CROSS, passage_mode="ring")

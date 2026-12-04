@@ -620,7 +620,6 @@ class MissionStateMachine(object):
                     now,
                 )
             return
-        self.gate_observation_since = None
         if observation_goal is not None:
             if observation_pending:
                 self._set_goal(observation_goal)
@@ -662,8 +661,7 @@ class MissionStateMachine(object):
         )
         self._set_goal(goal)
         if self._at_goal():
-            if self.config.passage_mode == "gate":
-                self.gate_cross_center = Goal(target.x, target.y, target.z)
+            self.gate_cross_center = Goal(target.x, target.y, align_z)
             next_state = (
                 States.GATE_CROSS if self.config.passage_mode == "gate"
                 else States.RING_CROSS
@@ -671,14 +669,35 @@ class MissionStateMachine(object):
             self._transition(next_state, now, "Passage alignment reached")
 
     def _update_passage_cross(self, now):
-        """Track the same ID through map +x, then select the next gate or QR."""
-        target = self._current_passage_target(now)
-        if target is None:
+        """Complete one bounded crossing from the aligned, committed center."""
+        sample = self.latest_passage
+        if sample is None:
+            if now - self.state_since > self.config.passage_timeout:
+                self._enter_safe_hold("No passage target input during crossing", now)
+            return
+        if not sample.valid:
+            self._enter_safe_hold(
+                "Invalid passage input during crossing: %s" % sample.error, now
+            )
+            return
+        if not self._fresh(sample.stamp, now, self.config.passage_timeout):
+            self._enter_safe_hold("Passage target timed out during crossing", now)
+            return
+        center = self.gate_cross_center
+        if center is None:
+            self._enter_safe_hold("Passage crossing has no committed center", now)
+            return
+        if (abs(self.pose.y - center.y) > self.config.position_xy_tolerance
+                or abs(self.pose.z - center.z) > self.config.position_z_tolerance):
+            self._enter_safe_hold(
+                "Passage crossing left the committed lateral/height window",
+                now,
+            )
             return
         goal = Goal(
-            target.x + self.config.passage_cross_distance,
-            target.y,
-            target.z,
+            center.x + self.config.passage_cross_distance,
+            center.y,
+            center.z,
         )
         self._set_goal(goal)
         if not self._at_goal():
@@ -706,12 +725,9 @@ class MissionStateMachine(object):
                 or center is None or self.pose is None):
             return False
         passage = self.latest_passage
-        obstacles = self.latest_obstacles
         return (
             passage is not None and passage.valid
             and self._fresh(passage.stamp, now, self.config.passage_timeout)
-            and obstacles is not None and obstacles.valid
-            and self._fresh(obstacles.stamp, now, self.config.obstacle_timeout)
             and self.pose.x - center.x >= self.config.position_xy_tolerance
             and abs(self.pose.y - center.y) <= self.config.position_xy_tolerance
             and abs(self.pose.z - center.z) <= self.config.position_z_tolerance
@@ -1014,21 +1030,36 @@ class MissionStateMachine(object):
         if self.resume_state in PASSAGE_STATES and not gate_cleared:
             sample = self.latest_passage
             kind = "gate" if self.config.passage_mode == "gate" else "ring"
-            valid_target = (
+            stream_usable = (
                 sample is not None and sample.valid
                 and self._fresh(sample.stamp, now, self.config.passage_timeout)
-                and any(
-                    target.kind == kind and target.index == self.current_passage_index
-                    and target.visible
-                    for target in sample.targets
-                )
             )
-            if not valid_target:
-                blockers.append("fresh visible passage target")
-            if (self.resume_state == States.GATE_ALIGN
-                    and self.current_passage_index == 1
-                    and self.passage_visible_count < self.config.gate1_visible_cycles):
-                blockers.append("stable gate/1 visibility")
+            if self.resume_state in (States.GATE_CROSS, States.RING_CROSS):
+                center = self.gate_cross_center
+                if not stream_usable:
+                    blockers.append("fresh passage stream")
+                if (center is None
+                        or abs(self.pose.y - center.y) > self.config.position_xy_tolerance
+                        or abs(self.pose.z - center.z)
+                        > self.config.position_z_tolerance):
+                    blockers.append("committed crossing alignment")
+            else:
+                valid_target = (
+                    stream_usable
+                    and any(
+                        target.kind == kind
+                        and target.index == self.current_passage_index
+                        and target.visible
+                        for target in sample.targets
+                    )
+                )
+                if not valid_target:
+                    blockers.append("fresh visible passage target")
+                if (self.resume_state == States.GATE_ALIGN
+                        and self.current_passage_index == 1
+                        and self.passage_visible_count
+                        < self.config.gate1_visible_cycles):
+                    blockers.append("stable gate/1 visibility")
         if self.resume_state in RECOGNITION_STATES:
             sample = self.latest_recognition
             if (sample is None or not sample.valid or not self._fresh(
