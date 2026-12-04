@@ -119,22 +119,32 @@ bool ObstacleExtractor::validate(std::string& error) const
 bool ObstacleExtractor::extract(const Cloud& sensor_cloud,
                                 const Eigen::Affine3f& map_from_sensor,
                                 std::vector<Cylinder>& obstacles,
-                                std::string& error) const
+                                std::string& error,
+                                ExtractionStats* stats) const
 {
   obstacles.clear();
   error.clear();
+  ExtractionStats local_stats;
+  local_stats.input_points = sensor_cloud.size();
+  const auto finish = [stats, &local_stats](bool success)
+  {
+    if (stats)
+      *stats = local_stats;
+    return success;
+  };
+
   if (!sensor_cloud.empty() &&
       sensor_cloud.size() > static_cast<std::size_t>(params_.max_input_points))
   {
     error = "point count exceeds max_input_points";
-    return false;
+    return finish(false);
   }
   if (sensor_cloud.empty())
-    return true;
+    return finish(true);
   if (!map_from_sensor.matrix().allFinite())
   {
     error = "map-from-sensor transform contains non-finite values";
-    return false;
+    return finish(false);
   }
 
   Cloud::Ptr range_filtered(new Cloud);
@@ -149,13 +159,15 @@ bool ObstacleExtractor::extract(const Cloud& sensor_cloud,
     if (range >= params_.min_range && range <= params_.max_range)
       range_filtered->push_back(point);
   }
+  local_stats.finite_points = finite_count;
   if (finite_count == 0)
   {
     error = "scan contains no finite XYZ points";
-    return false;
+    return finish(false);
   }
+  local_stats.range_points = range_filtered->size();
   if (range_filtered->empty())
-    return true;
+    return finish(true);
 
   // Reuse the stage-3 PCL pipeline: crop, voxel downsample, denoise, KdTree
   // Euclidean clustering. The mission-specific cylinder fit follows it.
@@ -172,8 +184,9 @@ bool ObstacleExtractor::extract(const Cloud& sensor_cloud,
       params_.roi_x_max, params_.roi_y_max,
       params_.ground_z + params_.max_point_height, 1.0f));
   crop.filter(*cropped);
+  local_stats.roi_points = cropped->size();
   if (cropped->size() < static_cast<std::size_t>(params_.min_cluster_points))
-    return true;
+    return finish(true);
 
   Cloud::Ptr downsampled(new Cloud);
   pcl::VoxelGrid<pcl::PointXYZI> voxel;
@@ -181,8 +194,9 @@ bool ObstacleExtractor::extract(const Cloud& sensor_cloud,
   const float leaf = static_cast<float>(params_.voxel_leaf_size);
   voxel.setLeafSize(leaf, leaf, leaf);
   voxel.filter(*downsampled);
+  local_stats.voxel_points = downsampled->size();
   if (downsampled->size() < static_cast<std::size_t>(params_.min_cluster_points))
-    return true;
+    return finish(true);
 
   Cloud::Ptr denoised(new Cloud);
   if (params_.denoise_enabled)
@@ -199,8 +213,9 @@ bool ObstacleExtractor::extract(const Cloud& sensor_cloud,
   {
     *denoised = *downsampled;
   }
+  local_stats.denoised_points = denoised->size();
   if (denoised->size() < static_cast<std::size_t>(params_.min_cluster_points))
-    return true;
+    return finish(true);
 
   pcl::search::KdTree<pcl::PointXYZI>::Ptr tree(
       new pcl::search::KdTree<pcl::PointXYZI>);
@@ -213,6 +228,7 @@ bool ObstacleExtractor::extract(const Cloud& sensor_cloud,
   extraction.setMaxClusterSize(params_.max_input_points);
   std::vector<pcl::PointIndices> clusters;
   extraction.extract(clusters);
+  local_stats.clusters = clusters.size();
 
   for (const auto& cluster : clusters)
   {
@@ -296,7 +312,8 @@ bool ObstacleExtractor::extract(const Cloud& sensor_cloud,
                 return lhs.x < rhs.x;
               return lhs.y < rhs.y;
             });
-  return true;
+  local_stats.accepted_obstacles = obstacles.size();
+  return finish(true);
 }
 
 }  // namespace perception_pointcloud
