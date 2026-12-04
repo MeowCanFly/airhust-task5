@@ -23,7 +23,8 @@
   - 任务状态缺失/超时 2.0 s → 保持当前位置；未知状态名 → 保持。
   - SAFE_HOLD / ABORT / DONE / LAND → 原地保持。
   - CROSS_OBSTACLES 中障碍数据缺失、超时 0.5 s 或 valid=false → 立即安全悬停；
-    valid=true 且空列表是正常结果（没有柱子），照常飞。
+    valid=true 且空列表在无近邻历史时是正常结果（没有柱子），照常飞；曾出现
+    近邻后只在 ~near_obstacle_memory 内做本包内部控制安全记忆。
   - /mission/goal 锁存，不因发布时间旧而失效，只有新目标才替换。
   - GATE_CROSS / RING_CROSS 等精确通过状态降速（~low_speed_states）。
 """
@@ -90,7 +91,9 @@ def _load_apf_params():
     p = ApfParams()
     for name in ("k_att", "att_max", "v_max", "vz_max", "k_pz",
                  "rho0", "eta", "rep_max", "k_tan", "tan_band", "tan_align",
-                 "z_margin", "reach_tol", "reach_tol_z", "min_surface",
+                 "z_margin", "reach_tol", "reach_tol_z", "body_half_width",
+                 "near_stop_surface", "near_slow_surface", "near_stop_speed",
+                 "min_surface",
                  "stuck_time", "stuck_eps", "escape_time", "escape_gain",
                  "escape_rep_scale", "bounds_gain", "bounds_max",
                  "wall_slide_gain", "rep_goal_decay"):
@@ -178,6 +181,17 @@ class AvoidanceNode(object):
         self._max_z = float(rospy.get_param("~max_z", 1.8))
         self._pose_timeout = float(rospy.get_param("~pose_timeout", 0.5))
         self._obstacle_timeout = float(rospy.get_param("~obstacle_timeout", 0.5))
+        self._near_obstacle_memory = float(
+            rospy.get_param("~near_obstacle_memory", 0.35))
+        if self._near_obstacle_memory < 0.0:
+            rospy.logwarn("~near_obstacle_memory < 0，按 0 处理")
+            self._near_obstacle_memory = 0.0
+        if self._near_obstacle_memory > self._obstacle_timeout:
+            rospy.logwarn(
+                "~near_obstacle_memory=%.2f > ~obstacle_timeout=%.2f，"
+                "记忆窗口限制到输入超时", self._near_obstacle_memory,
+                self._obstacle_timeout)
+            self._near_obstacle_memory = self._obstacle_timeout
         self._state_timeout = float(rospy.get_param("~state_timeout", 2.0))
         self._low_v_max = float(rospy.get_param("~low_v_max", 0.3))
         self._low_speed_states = frozenset(
@@ -213,6 +227,8 @@ class AvoidanceNode(object):
         self._obstacles = []
         self._obstacles_valid = False
         self._obstacles_stamp = None
+        self._near_obstacle_memory_items = []
+        self._near_obstacle_memory_stamp = None
         self._mission_state = None
         self._state_stamp = None
         self._fcu_connected = True   # 未收到 /mavros/state 前不阻塞
@@ -240,9 +256,11 @@ class AvoidanceNode(object):
                                   self._on_timer)
 
         rospy.loginfo("planning_avoidance 启动：rate=%.0f Hz, v_max=%.2f m/s, "
-                      "low_v_max=%.2f m/s, rho0=%.2f m, 墙体 %d 段",
+                      "low_v_max=%.2f m/s, rho0=%.2f m, "
+                      "near_stop=%.2f m, memory=%.2f s, 墙体 %d 段",
                       self._rate, self._params.v_max, self._low_v_max,
-                      self._params.rho0, len(self._walls))
+                      self._params.rho0, self._params.near_stop_surface,
+                      self._near_obstacle_memory, len(self._walls))
 
     # ------------------------------------------------------------------ 回调
 
@@ -269,6 +287,7 @@ class AvoidanceNode(object):
             obstacles.append(Obstacle(ob.center.x, ob.center.y, ob.center.z,
                                       ob.radius, ob.height))
         self._obstacles = obstacles
+        self._remember_near_obstacles(obstacles)
 
     def _on_goal(self, msg):
         goal = msg.pose.position
@@ -286,6 +305,9 @@ class AvoidanceNode(object):
             self._hover_reason = None
             self._hover_anchor = None
             self._frozen_yaw = None
+            if state not in OBSTACLE_REQUIRED_STATES:
+                self._near_obstacle_memory_items = []
+                self._near_obstacle_memory_stamp = None
             if state not in KNOWN_STATES:
                 rospy.logwarn("未知任务状态 %s（契约 §4 未登记），保持位置", state)
         self._mission_state = state
@@ -377,14 +399,67 @@ class AvoidanceNode(object):
         契约 §3.1/§5：
           - CROSS_OBSTACLES：数据缺失、超时或 valid=false → None（立即悬停）
           - 其他阶段：障碍数据失效时忽略柱子（返回 []），墙体与边界仍生效
-          - valid=true 且空列表是正常结果，照常飞
+          - CROSS_OBSTACLES 有效空列表：无近邻历史立即按正常空结果处理；
+            近邻记忆未过期时并入最近近邻，仅作为内部控制安全层
         """
         fresh = (self._obstacles_stamp is not None
                  and (now - self._obstacles_stamp).to_sec() <= self._obstacle_timeout)
         usable = fresh and self._obstacles_valid
         if state in OBSTACLE_REQUIRED_STATES and not usable:
             return None
-        return self._obstacles if usable else []
+        if state not in OBSTACLE_REQUIRED_STATES or not usable:
+            return self._obstacles if usable else []
+
+        current_near = self._near_obstacles_at_pose(self._obstacles)
+        if current_near:
+            return self._obstacles
+        remembered = self._recent_near_obstacles(now)
+        if remembered:
+            rospy.logwarn_throttle(
+                1.0, "valid=true 空列表/近邻缺失，沿用最近近距柱 %.2f s",
+                self._near_obstacle_memory)
+            return list(self._obstacles) + remembered
+        return self._obstacles
+
+    def _remember_near_obstacles(self, obstacles):
+        """在 CROSS_OBSTACLES 中记住满足近距阈值的真实观测。"""
+        if self._mission_state not in OBSTACLE_REQUIRED_STATES:
+            return
+        near = self._near_obstacles_at_pose(obstacles)
+        if not near:
+            return
+        self._near_obstacle_memory_items = near
+        # 用接收时刻而非点云 header：消息自身延迟不应再吃掉短时安全窗口。
+        self._near_obstacle_memory_stamp = rospy.Time.now()
+
+    def _near_obstacles_at_pose(self, obstacles):
+        """按当前位姿筛出机体包络进入慢速区的柱子。"""
+        if self._pose is None:
+            return []
+        pos = self._pose
+        z = pos[2]
+        near = []
+        for ob in obstacles:
+            if z > ob.z + ob.height + self._params.z_margin:
+                continue
+            if z < ob.z - self._params.z_margin:
+                continue
+            surface = math.hypot(pos[0] - ob.x, pos[1] - ob.y) - ob.radius
+            hull_clearance = max(
+                0.0, surface - self._params.body_half_width)
+            if hull_clearance <= self._params.near_slow_surface:
+                near.append(ob)
+        return near
+
+    def _recent_near_obstacles(self, now):
+        if self._near_obstacle_memory_stamp is None:
+            return []
+        age = (now - self._near_obstacle_memory_stamp).to_sec()
+        if age < 0.0 or age > self._near_obstacle_memory:
+            self._near_obstacle_memory_items = []
+            self._near_obstacle_memory_stamp = None
+            return []
+        return list(self._near_obstacle_memory_items)
 
     def _clamp_setpoint(self, pos_sp):
         """导航 setpoint 限幅：高度 [min_z, max_z]，XY 夹在场地边界内。

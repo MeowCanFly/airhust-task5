@@ -39,7 +39,9 @@ mavros 1.20.1 setpoint_raw.cpp）；节点**不做预转换**，否则双重转�
 | FCU 断连 | 保持位置等待恢复 |
 | 无目标 | 安全悬停 |
 | CROSS_OBSTACLES 中障碍缺失 / 超时 0.5 s / `valid=false` | **立即**安全悬停 |
-| `valid=true` 且空列表 | 正常结果（没有柱子），照常飞 |
+| `valid=true` 且空列表（无近邻历史） | 正常结果（没有柱子），照常飞 |
+| `valid=true` 且空列表（`~near_obstacle_memory` 内曾有近邻） | 沿用最近近邻做短时制动/绕行，不立即恢复全速 |
+| 近邻记忆过期后的 `valid=true` 空列表 | 恢复契约的正常空结果语义，照常飞 |
 | 其他阶段障碍失效 | 忽略柱子内容（墙体/边界仍生效），不悬停 |
 | GATE_CROSS / RING_CROSS（可配） | 低速 `~low_v_max`（默认 0.3 m/s） |
 | GATE_ALIGN/GATE_CROSS/RING_ALIGN/RING_CROSS（`~precise_yaw_states`） | **偏航冻结**为进入该状态时的航向，不追方位角（#13：避免转机头致门/环失锁） |
@@ -78,8 +80,12 @@ mavros 1.20.1 setpoint_raw.cpp）；节点**不做预转换**，否则双重转�
    停在伪平衡点）；方向取"目标所在侧 / 更近的墙端"，绕过后自动撤销。
 6. **卡死逃逸**：`stuck_time` 窗口内无实质前进且仍在障碍影响范围 → 翻转退化
    切向方向、切向增益 ×`escape_gain`、斥力 ×`escape_rep_scale`，持续 `escape_time`。
-7. **速度**：水平合速度限幅 `v_max`（低速状态用 `speed_limit` 覆盖），z 单独限幅。
-8. **到点判据（#11 互锁修复）**：水平误差 ≤`reach_tol`（0.25）**且** |z 误差| ≤`reach_tol_z`
+7. **近距安全层（#80）**：先算 `柱心距-radius-body_half_width` 的机体碰撞包络净距。
+   `near_slow_surface` 内线性压低 APF 速度；进入 `near_stop_surface` 后删除朝柱心的
+   速度分量，只允许不超过 `near_stop_speed` 的切向/离开分量，避免刹停后无法脱困；
+   柱心距 <0.15 m 时直接零水平速度。该层不改变柱心、柱面或 APF 斥力的定义。
+8. **速度**：水平合速度限幅 `v_max`（低速状态用 `speed_limit` 覆盖），再应用近距安全层；z 单独限幅。
+9. **到点判据（#11 互锁修复）**：水平误差 ≤`reach_tol`（0.25）**且** |z 误差| ≤`reach_tol_z`
    （0.10）才判到点悬停。原三维 `dist≤reach_tol` 在水平已到位（0.054 m）但 z 误差
    0.215 m 时即判到点停 vz，与集成状态机 z≤0.15 才进 GATE_CROSS 互锁致机体不动；
    拆分后 z 继续收敛到 ≤0.10（紧于集成 0.15 留裕度）。
@@ -108,9 +114,9 @@ scripts/mock_inputs.py     开发 mock（normal/empty/invalid/stop 四类语义�
 scripts/selfcheck.py       集成自检（真实 ROS 传输，逐项 PASS/FAIL，#11 首轮联调）
 launch/avoidance.launch    单独启动，全部参数暴露为 arg
 launch/selfcheck.launch    一键自检（avoidance_node + selfcheck，仅需 roscore）
-tests/test_apf_core.py     41 项核心单测
-tests/test_avoidance_node.py  47 项节点契约单测（ROS 桩，无 roscore）
-tests/test_selfcheck.py    23 项自检单测（判定函数 + mock 消息 + 投递 wiring）
+tests/test_apf_core.py     44 项核心单测
+tests/test_avoidance_node.py  57 项节点契约单测（ROS 桩，无 roscore）
+tests/test_selfcheck.py    26 项自检单测（判定函数 + mock 消息 + 投递 wiring）
 tests/test_layout_regression.py  上游 100 布局 × 5 航线离线回归
 tests/ros_stubs.py         最小 ROS 桩
 ```
@@ -143,7 +149,8 @@ python3 src/planning_avoidance/tests/test_layout_regression.py
 roslaunch planning_avoidance selfcheck.launch
 ```
 
-逐项验证并打印 PASS/FAIL：有效障碍绕行、有效空列表照常飞、valid=false 悬停、
+逐项验证并打印 PASS/FAIL：有效障碍绕行、有效空列表照常飞、近距 0.3 m 制动、
+valid=false 悬停、
 障碍超时悬停、SAFE_HOLD 保持、GATE_CROSS 低速、**输入中断/恢复（#46：正常绕行→
 valid=false 悬停→恢复 valid=true 重新绕行）**。全部通过退出码 0，任一失败 1；
 结果日志写入 `/tmp/avoidance_selfcheck.log`（路径在输出末尾打印）。
@@ -195,27 +202,51 @@ bag 仅含原始 `/livox/lidar` 与位姿，**不含** `/pointcloud/obstacles`�
 | ~z_margin | 0.15 | z 重叠余量 |
 | ~reach_tol | 0.25 | 水平到点容差 |
 | ~reach_tol_z | 0.10 | 高度到点容差（独立分量，#11 防三维到点截断 z 收敛互锁）|
+| ~body_half_width | 0.235 | iris 平面碰撞盒半宽；近距净距从柱面再扣除该值 |
+| ~near_stop_surface | 0.10 | 机体包络到柱面净距的硬制动阈值；允许低速切向/离开 |
+| ~near_slow_surface | 0.65 | 机体包络到柱面净距的线性限速起点 |
+| ~near_stop_speed | 0.15 | 硬制动区内切向/离开速度上限；柱心距 <0.15 m 时水平速度归零 |
+| ~near_obstacle_memory | 0.35 | 近邻观测短时记忆；仅 CROSS_OBSTACLES，按接收时刻计，且不超过障碍超时 |
 | ~stuck_time / ~stuck_eps | 3.0 / 0.15 | 卡死窗口 / 最小前进量 |
 | ~escape_time / ~escape_gain / ~escape_rep_scale | 1.5 / 2.5 / 0.5 | 逃逸 |
 | ~bounds_gain / ~bounds_max | 1.0 / 0.8 | 边界回复力 |
 | ~obstacles_topic 等 6 个 | 契约默认 | topic 重映射 |
 
+### #80 近距参数依据
+
+- `~body_half_width=0.235` 沿用本 README 历次整机分析使用的 iris 平面碰撞盒半宽；
+  安全层按柱心径向半宽近似。净距计算顺序为
+  `max(0, 柱心距 - radius - body_half_width)`，不会把柱心误当柱面。
+- `~near_stop_surface=0.10 m` 是机体包络到柱面的剩余净距。对半径 0.1 m 的柱子，
+  开始硬制动的柱心阈值约 `0.435 m`，覆盖 #80 的 0.302/0.3155/0.405 m 近邻记录；
+  任一柱心距 <0.15 m 时无条件零水平速度。
+- `~near_slow_surface=0.65 m` 仍在现有 `rho0=1.2 m` 斥力区内，给 APF 约 0.55 m
+  的连续限速过渡区；默认 30 Hz 控制层每 33 ms 刷新，10 Hz 感知一帧最长 0.1 s，
+  过渡区足以避免 0.8 m/s 常速直接穿过硬区。
+- `~near_stop_speed=0.15 m/s` 只允许柱面切向/离开运动，便于低速脱困，约为正常
+  `v_max=0.8 m/s` 的 19%。
+- `~near_obstacle_memory=0.35 s` 覆盖 10 Hz 下的连续 3 帧空结果，并包含要求的
+  0.15–0.25 s 输出延迟；仍小于 `obstacle_timeout=0.5 s`，参数超限时自动夹到输入超时。
+  记忆只用于 CROSS_OBSTACLES 控制安全，不写回或改变 `ObstacleArray.valid` 语义。
+
 ## 验证程度（如实，按根 AGENTS.md 要求）
 
 本机（Windows，无 ROS）已跑通：
 
-- `test_apf_core.py`：**41 项通过**（引力/斥力/限幅/z 判定/切向/逃逸/墙/边界/20 组随机柱列，
+- `test_apf_core.py`：**44 项通过**（引力/斥力/限幅/z 判定/切向/逃逸/墙/边界/20 组随机柱列，
+  #80 近距 0.3 m 柱心限速、碰撞包络内零水平速度、柱半径影响净距，
   及 #11 GNRON 目标近墙可达性：首门对齐经典力平衡陷阱复现、修复后单步收敛与闭环到位、远目标斥力不变；
   首门穿越开口边缘伪平衡复现、修复后越门碰撞盒净空开口 y[1.1,2.0]、闭环到门外目标；
   及 #11 到点口径互锁：宽高度容差复现 z 截断、修复后 z 继续收敛与闭环到位、水平容差不变）。
-- `test_avoidance_node.py`：**47 项通过**（valid 语义、四类输入、超时、锁存目标、
+- `test_avoidance_node.py`：**57 项通过**（valid 语义、四类输入、超时、锁存目标、
   低速、状态保持、type_mask、ENU 直发、边界夹取、**从不创建服务代理**，
   #13 精确阶段偏航冻结/近目标冻结/悬停锚定抗漂移，
-  以及 #46 障碍输入中断→恢复→续航：invalid/超时/停发后恢复有效自动续航、斥力恢复）。
-- `test_selfcheck.py`：**23 项通过**（判定函数边界、mock 消息 center 字段/valid 语义、
-  桩投递 wiring 下三种输入真实驱动节点，及 #46 输入中断/恢复三段 wired 验证）。
+  #46 障碍输入中断→恢复→续航，及 #80 近距制动、0.2 s 延迟空列表记忆、
+  memory 过期恢复、0.6 s 延迟按超时悬停、近邻重新出现/绕行恢复、CROSS-only 作用域）。
+- `test_selfcheck.py`：**26 项通过**（判定函数边界、mock 消息 center 字段/valid 语义、
+  0.3 m 近距 mock、桩投递 wiring 下三种输入真实驱动节点，及 #46 输入中断/恢复三段 wired 验证）。
 - `test_layout_regression.py`：上游 **100 布局 × 5 航线 = 500/500 通过**，
-  柱面最小间距 **0.227 m**、墙面最小间距 **0.366 m**，平均用时 10.5 s。
+  柱面最小间距 **0.327 m**、墙面最小间距 **0.377 m**，平均用时 11.8 s。
 - 全部脚本 `ast.parse(feature_version=(3,8))` 通过；launch/package.xml XML 合法。
 - import 审计：仅 `mission_msgs`（接口消息），无跨包模块 import。
 - catkin devel 中继 import 机制已用真实 `script.py.in` 模板实测
@@ -224,7 +255,7 @@ bag 仅含原始 `/livox/lidar` 与位姿，**不含** `/pointcloud/obstacles`�
 **构建验证**：`catkin_make` 与 `catkin_make run_tests` 已由 PR #36 的 CI 在
 Noetic 验证通过（本机无 ROS，未在本机执行）。
 **未执行**：`roslaunch`、真实飞行动力学、mavros ENU→NED 实际行为、
-PX4 OFFBOARD 时序——需在标准 VM 按上文命令复核。
+PX4 OFFBOARD 时序、seed 42 整机复飞——需在标准 VM 按上文命令复核。
 
 ## 已知限制
 
@@ -236,3 +267,7 @@ PX4 OFFBOARD 时序——需在标准 VM 按上文命令复核。
 5. 平面运动假设：从位姿四元数直接取 yaw（RP 很小）；大姿态机动下需改用 tf。
 6. 精确阶段偏航冻结为进入时航向；若任务需要主动对准门/环朝向，由 mission_control
    通过目标朝向或专门对准段处理，或从 `~precise_yaw_states` 移除相应状态。
+7. 近邻记忆默认 0.35 s，只覆盖 CROSS_OBSTACLES 的短时漏检；它不是永久障碍地图。
+   记忆过期后的有效空列表仍按契约视为正常结果，持续近距离漏检需由感知链路修复。
+8. 近距安全层用 `body_half_width` 的径向圆包络，未建模机体朝向相关的矩形对角；
+   若后续出现侧向/斜向擦柱证据，应基于 TF 航向改用定向碰撞盒复核参数。

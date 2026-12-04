@@ -109,6 +109,16 @@ class TestCheckFunctions(unittest.TestCase):
         ok, _ = sc.check_low_speed(s)
         self.assertFalse(ok)
 
+    def test_near_brake_pass(self):
+        s = samples([(i / 30.0, -0.1, 0.1) for i in range(60)])
+        ok, detail = sc.check_near_brake(s)
+        self.assertTrue(ok, detail)
+
+    def test_near_brake_fail_forward(self):
+        s = samples([(i / 30.0, 0.8, 0.0) for i in range(60)])
+        ok, _ = sc.check_near_brake(s)
+        self.assertFalse(ok)
+
 
 class TestMockMessages(unittest.TestCase):
 
@@ -136,6 +146,15 @@ class TestMockMessages(unittest.TestCase):
         arr = ros_stubs.published(OBS_TOPIC)[-1]
         self.assertTrue(arr.valid)
         self.assertEqual(arr.obstacles, [])
+
+    def test_near_uses_03m_center(self):
+        self.sc.obs_mode = "near"
+        self.sc._tick_obs(None)
+        arr = ros_stubs.published(OBS_TOPIC)[-1]
+        self.assertTrue(arr.valid)
+        self.assertEqual(len(arr.obstacles), 1)
+        self.assertAlmostEqual(arr.obstacles[0].center.x, 0.3)
+        self.assertAlmostEqual(arr.obstacles[0].radius, 0.1)
 
     def test_invalid_has_decoy_content(self):
         self.sc.obs_mode = "invalid"
