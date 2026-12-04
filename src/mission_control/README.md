@@ -70,7 +70,8 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
   未到当前搜索航点前失锁仍立即停止。
 - `ALIGN` 阶段门环不可见、输入超时或消息无效时撤下穿越目标并进入 `SAFE_HOLD`。
   `CROSS` 只在完整对齐后启动：只要求视觉数组本身持续有效/新鲜，使用锁存中心沿
-  `+x` 前进固定距离；横向或高度离开容差仍立即 `SAFE_HOLD`。#103。
+  `+x` 前进固定距离。横向/高度离开容差时先停止前进并回到锁存通道中心；5 秒内
+  无法恢复才 `SAFE_HOLD`。#103。
 - QR 必须在二维码上方以不同图像时间戳连续出现 3 个有效周期；空数组会中断连续计数，但属于正常输入。
 - `PAD_SEARCH` 依次访问三个候选点，只有 `pad:<QR类别>` 能进入 `PAD_APPROACH`。
 - `PAD_SEARCH` 和 `PAD_APPROACH` 都要求候选标签落在三个已知图片点之一的
@@ -105,6 +106,7 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
 | `gate_observation_search_timeout` (6.0 s) | 每个几何搜索航点允许原地偏航搜索的最长连续无目标时间 |
 | `gate_search_lane_offset` (1.0 m) | 中心门道到左/右门道观测点的横向偏移；按任务书三种门道间距配置 |
 | `gate1_search_z` / `gate2_search_z` (2.28 / 1.60 m) | 第二遍门道搜索高度；覆盖远门视野与同一门道的中/低高度复核 |
+| `passage_cross_recenter_timeout` (5.0 s) | 有界穿越偏离横向/高度窗口时，暂停前进并回中的最长时间 |
 | `avoidance_max_z` (2.3 m) | bringup 覆盖避障既有 `max_z`，使 2.2 m 观测高度可达；不改变门中心穿越目标高度 |
 | `low_speed_states` (GATE_CROSS,RING_CROSS) | bringup 透传给避障同名 launch arg；默认与避障包一致，不改变任何状态的限速。实飞对照可用 `low_speed_states:=GATE_ALIGN,GATE_CROSS,RING_CROSS` 把首门对齐段纳入 0.30 m/s 限速（#11 避障/视觉取证），属 launch 级试验参数，不改避障源码或阈值 |
 | `pad_search_dwell` (1.0 s) | 每个候选点至少等待若干个 5 Hz 识别周期 |

@@ -98,6 +98,7 @@ class MissionConfig:
     hover_duration: float = 3.0
     passage_align_distance: float = 0.8
     passage_cross_distance: float = 0.8
+    passage_cross_recenter_timeout: float = 5.0
     obstacle_climb_x: float = 0.5
     obstacle_cross_height: float = 2.0
     gate1_observe_x: float = 8.05
@@ -288,6 +289,7 @@ class MissionStateMachine(object):
         self.gate_observation_since = None
         self.gate_search_index = 0
         self.gate_cross_center = None  # type: Optional[Goal]
+        self.passage_cross_recenter_since = None
 
         # Recovery and MAVROS service bookkeeping.
         self.resume_state = None
@@ -723,11 +725,26 @@ class MissionStateMachine(object):
             return
         if (abs(self.pose.y - center.y) > self.config.position_xy_tolerance
                 or abs(self.pose.z - center.z) > self.config.position_z_tolerance):
-            self._enter_safe_hold(
-                "Passage crossing left the committed lateral/height window",
-                now,
-            )
+            if self.passage_cross_recenter_since is None:
+                self.passage_cross_recenter_since = now
+                self.logs.append((
+                    "warn",
+                    "Passage crossing paused to recenter before continuing",
+                ))
+            if (now - self.passage_cross_recenter_since
+                    > self.config.passage_cross_recenter_timeout):
+                self._enter_safe_hold(
+                    "Passage crossing could not recenter in the committed window",
+                    now,
+                )
+                return
+            self._set_goal(Goal(
+                self.pose.x,
+                center.y,
+                center.z,
+            ))
             return
+        self.passage_cross_recenter_since = None
         goal = Goal(
             center.x + self.config.passage_cross_distance,
             center.y,
@@ -1229,6 +1246,8 @@ class MissionStateMachine(object):
             ), force=True)
         elif new_state in PASSAGE_STATES:
             self._hold_position(force=True)
+            if new_state in (States.GATE_CROSS, States.RING_CROSS):
+                self.passage_cross_recenter_since = None
         elif new_state == States.QR_INSPECT:
             self._reset_qr_sequence()
             self._set_goal(Goal(QR_POSITION[0], QR_POSITION[1], MISSION_HEIGHT), force=True)
