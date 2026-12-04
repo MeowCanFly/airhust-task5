@@ -28,6 +28,9 @@
     <arg name="low_speed_states" default="GATE_CROSS,RING_CROSS"/>
     <!-- 精确穿越阶段偏航冻结（#13）：这些状态保持进入时航向，不追方位角 -->
     <arg name="precise_yaw_states" default="GATE_ALIGN,GATE_CROSS,RING_ALIGN,RING_CROSS"/>
+    <!-- 完成视觉对齐后的穿越姿态：机头与门/环 +x 通过轴一致，减少斜机身擦墙 -->
+    <arg name="cross_yaw_states" default="GATE_CROSS,RING_CROSS"/>
+    <arg name="cross_yaw" default="0.0"/>
     <arg name="yaw_freeze_dist" default="0.6"/>
     <!-- 仅在 GATE_ALIGN/RING_ALIGN 到达观测点后扫描；cross 状态始终冻结。 -->
     <arg name="align_yaw_scan_limit_deg" default="60"/>
@@ -80,6 +83,8 @@
         <param name="low_v_max" value="$(arg low_v_max)"/>
         <param name="low_speed_states" value="$(arg low_speed_states)"/>
         <param name="precise_yaw_states" value="$(arg precise_yaw_states)"/>
+        <param name="cross_yaw_states" value="$(arg cross_yaw_states)"/>
+        <param name="cross_yaw" value="$(arg cross_yaw)"/>
         <param name="yaw_freeze_dist" value="$(arg yaw_freeze_dist)"/>
         <param name="align_yaw_scan_limit_deg" value="$(arg align_yaw_scan_limit_deg)"/>
         <param name="align_yaw_scan_rate_deg" value="$(arg align_yaw_scan_rate_deg)"/>

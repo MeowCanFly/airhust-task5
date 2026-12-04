@@ -12,5 +12,10 @@
   <depend>mavros_msgs</depend>
   <depend>mission_msgs</depend>
   <depend>std_msgs</depend>
+  <exec_depend>airhust_complete_mission</exec_depend>
+  <exec_depend>mavros</exec_depend>
+  <exec_depend>perception_pointcloud</exec_depend>
+  <exec_depend>perception_vision</exec_depend>
+  <exec_depend>planning_avoidance</exec_depend>
   <test_depend>python3-nose</test_depend>
 </package>
