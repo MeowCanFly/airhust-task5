@@ -249,6 +249,50 @@ class TestWalls(unittest.TestCase):
         self.assertGreater(mw, 0.02)
 
 
+class TestGnronGateReachability(unittest.TestCase):
+    """#11 首门对齐：目标贴近静态墙时经典 APF 卡在伪平衡点，GNRON 修复后可达。
+
+    场景取自 seed 42 联合复飞 73.634 s：位姿 (7.871,1.876,1.534)，
+    目标 (7.860,1.500,1.600)，正侧墙 wall_door_ring map x[7.5,11.5] y[0.9,1.1]。
+    目标 y=1.5 距墙缘 y=1.1 仅 0.4 m，落在 rho0=1.2 斥力区内，经典 APF 的
+    墙斥力(+y)抵消目标引力(-y)，横向指令≈0，水平误差卡在 ~0.38 m>0.25 阈值。
+    """
+    WALL = Wall(7.5, 11.5, 0.9, 1.1, 0.0, 2.0)
+    START = (7.871, 1.876, 1.534)
+    GOAL = (7.860, 1.500, 1.600)
+
+    def test_classic_force_balance_trap(self):
+        # rep_goal_decay=0：经典 APF 单步横向力≈0（墙斥力顶住引力），复现 #11
+        ctrl = ApfController(ApfParams(rep_goal_decay=0.0))
+        cmd = ctrl.step(self.START, self.GOAL, [], 0.033,
+                        walls=[self.WALL], speed_limit=0.3)
+        self.assertLess(abs(cmd.vy), 0.01, "经典 APF 横向指令应被墙斥力顶到≈0")
+
+    def test_gnron_single_step_converges(self):
+        # 默认 rep_goal_decay=2：同输入单步即朝目标收敛（-y）
+        cmd = ApfController().step(self.START, self.GOAL, [], 0.033,
+                                   walls=[self.WALL], speed_limit=0.3)
+        self.assertLess(cmd.vy, -0.2, "GNRON 修复后应朝目标收敛")
+
+    def test_gnron_reaches_gate_target(self):
+        ctrl = ApfController()
+        ok, _t, _mp, mw = simulate(ctrl, self.START, self.GOAL, [],
+                                   walls=[self.WALL], speed_limit=0.3,
+                                   max_time=30.0)
+        self.assertTrue(ok, "GNRON 修复后应到达首门对齐目标（reach_tol 内）")
+        self.assertGreater(mw, 0.3, "到位过程仍与墙保持安全间距")
+
+    def test_far_goal_repulsion_unchanged(self):
+        # dist>=rho0 时因子=1：远处目标斥力与经典 APF 完全一致（柱区避障不受影响）
+        w = Wall(2.0, 4.0, -0.1, 0.1, 0.0, 2.0)
+        pos = (3.0, -0.6, 1.2); goal = (3.0, -3.0, 1.2)  # dist 2.4 > rho0
+        gnron = ApfController().step(pos, goal, [], 0.1, walls=[w])
+        classic = ApfController(ApfParams(rep_goal_decay=0.0)).step(
+            pos, goal, [], 0.1, walls=[w])
+        self.assertAlmostEqual(gnron.vx, classic.vx, places=9)
+        self.assertAlmostEqual(gnron.vy, classic.vy, places=9)
+
+
 class TestBounds(unittest.TestCase):
 
     def test_push_inward_near_edge(self):
