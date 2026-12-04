@@ -124,9 +124,10 @@ roslaunch mission_control bringup.launch seed:=42 gui:=false
 `pointcloud.launch` 加载配置，避障通过 `avoidance.launch` 保持唯一 setpoint 发布链。
 完整飞行仍须在 VM 做实时验证，先运行 seed 42，通过后再扩展到其他 seed。
 
-实时 headless 验证前须确认 `/livox/lidar` 持续出帧。当前联调记录使用仓库外
-`~/livox_debug_models/livox_mid360` 覆盖并设置 `<always_on>true</always_on>`；
-若未出帧应先处理该环境前置条件，不能用 mock 数据替代实时验收。
+实时 headless 验证前须确认 `/livox/lidar` 持续出帧。`airhust_complete_mission/models`
+已提供带 `<always_on>true</always_on>` 的 `livox_mid360` 模型覆盖，`mission.launch`
+会将其置于 `GAZEBO_MODEL_PATH` 首位。若未出帧，应检查模型搜索路径、插件加载和
+PX4 `mid360.csv` 环境，不能用 mock 数据替代实时验收。
 
 视觉已有结果表明接近门平面时可能失锁；在当前“不可见不得继续”的契约下，
 状态机会进入 `SAFE_HOLD`，持续失锁最终 `ABORT`。这是闭环联调的已知阻断风险，
