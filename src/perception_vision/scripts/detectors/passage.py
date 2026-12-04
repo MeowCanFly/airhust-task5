@@ -26,7 +26,12 @@ GATE2_ATTITUDE_CORRECTIONS = tuple(
     for group in (
         ((0.0, -1.0, 2.4), (0.0, -1.0, -2.4)),
         ((0.9, -1.3, 2.1), (-0.9, -1.3, -2.1)),
+        ((0.9, -1.35, 3.5), (0.9, -1.35, -3.5)),
     )
+)
+GATE2_ATTITUDE_HYPOTHESES = tuple((0.0, group) for group in GATE2_ATTITUDE_CORRECTIONS)
+GATE2_LOW_HYPOTHESES = GATE2_ATTITUDE_HYPOTHESES + tuple(
+    (height, GATE2_ATTITUDE_CORRECTIONS[-1]) for height in (0.09, 0.06, 0.12)
 )
 GATE_GAP_X, GATE_GAP_Y = np.meshgrid(
     np.linspace(-0.23, 0.23, 19), np.linspace(-0.34, 0.34, 29), indexing="ij"
@@ -164,7 +169,7 @@ class PassageDetector:
             confirmed_by_track = False
             if index == 2 and image_stamp is not None:
                 distance_to_gate = self.gate2_reference_x - camera_position[0]
-                approaching = 0.95 <= distance_to_gate <= 1.85
+                approaching = 0.80 <= distance_to_gate <= 1.85
                 retry = approaching and scores[best] < GATE_SCORE_MIN
                 # Pitch error can also give the front search boundary a high score.
                 at_front_limit = (approaching and centers[best, 0] == centers[0, 0]
@@ -193,14 +198,18 @@ class PassageDetector:
                                             for x, lane in recent))
                 tracked_approach = (has_middle_track and 0.55 <= distance_to_gate < 0.95
                                     and scores[best] < GATE_SCORE_MIN)
+                low_approach = (0.39 <= distance_to_gate < 0.80
+                                and camera_position[2] - self.offset[2] <= 1.35
+                                and scores[best] < GATE_SCORE_MIN)
                 if (image_stamp != previous_stamp
-                        and ((retry and scores[best] < GATE2_RETRY_SCORE_MIN) or tracked_approach)
+                        and ((retry and scores[best] < GATE2_RETRY_SCORE_MIN) or tracked_approach or low_approach)
                         and edges.any()):
                     tracked_x = [x for x, _ in recent] if tracked_approach else ()
                     match = self._retry_gate2_attitude(centers_map, drone_position, map_from_base,
                                                        camera_translation, base_from_camera,
-                                                       gate_distances, tracked_x)
+                                                       gate_distances, tracked_x, low_approach)
                     if match is not None:
+                        retry = retry or low_approach
                         scores, best, margin = match
                         confirmed_by_track = has_middle_track and all(
                             abs(centers_map[best, 0] - x) <= 0.08 for x, _ in recent)
@@ -244,15 +253,16 @@ class PassageDetector:
         return detections
 
     def _retry_gate2_attitude(self, centers, drone_position, map_from_base, camera_translation,
-                              base_from_camera, distances, tracked_x):
+                              base_from_camera, distances, tracked_x, low_approach=False):
         middle = self.offset[1] - 1.5
         # Try both yaw signs without changing roll. If neither fits the image,
         # allow a small roll correction and test both signs again.
-        for corrections in GATE2_ATTITUDE_CORRECTIONS:
+        search = GATE2_LOW_HYPOTHESES if low_approach else GATE2_ATTITUDE_HYPOTHESES
+        for height, corrections in search:
             matches = []
             for correction in corrections:
                 corrected_base = map_from_base @ correction
-                position = drone_position + corrected_base @ camera_translation
+                position = drone_position + corrected_base @ camera_translation + [0., 0., height]
                 rotation = corrected_base @ base_from_camera @ OPTICAL_TO_CAMERA
 
                 def sample(points):

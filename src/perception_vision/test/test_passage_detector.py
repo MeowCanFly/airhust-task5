@@ -225,7 +225,7 @@ class PassageDetectorTest(unittest.TestCase):
         self.assertEqual(detect(10.8).center, (11.5, 2.5, 1.0))
         self.assertIsNotNone(detect(11.0, retry=False, already_visible=True))
         self.assertIsNone(detect(11.2))
-        self.assertIsNone(detect(11.4, x=10.65, retry=False))
+        self.assertIsNone(detect(11.4, x=10.75, retry=False))
         self.assertIsNone(detect(11.6))
 
     def test_gate2_attitude_retry_checks_current_frame_against_recent_middle_track(self):
@@ -236,7 +236,7 @@ class PassageDetectorTest(unittest.TestCase):
                 (2.5, False, False, 1, [(11.5, 2.5, 1.0)]),
                 (2.5, True, False, 0, []),
                 (3.5, False, False, 0, []),
-                (2.5, False, True, 2, [])):
+                (2.5, False, True, 3, [])):
             with self.subTest(track_lane=track_lane, repeated=repeated, gap_blocked=gap_blocked):
                 detector = PassageDetector()
                 detector.gate_approach_observations[1].extend(
@@ -249,12 +249,37 @@ class PassageDetectorTest(unittest.TestCase):
 
                 with patch.object(detector, "gate_scores", side_effect=scores) as scorer, \
                         patch.object(detector, "_gate_gap_has_wall", return_value=gap_blocked):
-                    targets = detector.detect(frame, intrinsics, [10.65, 2.5, 2.0],
+                    targets = detector.detect(frame, intrinsics, [10.75, 2.5, 2.0],
                                               [0, 0, 0, 1], [0, 0, -0.1], [0, np.pi / 2, 0],
                                               image_stamp=10.0)
                 self.assertEqual(scorer.call_count, len(scores))
                 self.assertEqual([g.center for g in targets if (g.kind, g.index) == ("gate", 2)],
                                  expected)
+
+    def test_gate2_low_approach_matches_height_and_attitude_in_distinct_images(self):
+        detector = PassageDetector()
+        frame = np.full((32, 32, 3), 120, dtype=np.uint8)
+        frame[:, 16:] = 230
+        intrinsics = [385, 0, 16, 0, 385, 16, 0, 0, 1]
+
+        def scores(centers, position, _project):
+            result = np.zeros(len(centers))
+            if len(centers) == len(detector.gate_centers[1]) and 1.18 < position[2] < 1.22:
+                result[len(centers) // 2] = 0.75
+            return result
+
+        def gate2(stamp, x=10.90, z=1.20):
+            targets = detector.detect(frame, intrinsics, [x, 2.5, z], [0, 0, 0, 1],
+                                      [0, 0, -0.1], [0, np.pi / 2, 0], image_stamp=stamp)
+            return [g.center for g in targets if (g.kind, g.index) == ("gate", 2)]
+
+        with patch.object(detector, "gate_scores", side_effect=scores), \
+                patch.object(detector, "_gate_gap_has_wall", return_value=False):
+            self.assertEqual(gate2(10.0), [])
+            self.assertEqual(gate2(10.2), [(11.5, 2.5, 1.0)])
+            self.assertEqual(gate2(10.2), [])
+            self.assertEqual(gate2(10.4, z=1.50), [])
+            self.assertEqual(gate2(10.6, x=11.20), [])
 
     def test_gate2_front_limit_refines_only_with_unambiguous_same_lane(self):
         detector = PassageDetector()
