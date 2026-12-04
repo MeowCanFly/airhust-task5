@@ -8,7 +8,7 @@
     <arg name="fcu_action_timeout" default="12.0"/>
     <arg name="service_max_failures" default="10"/>
     <arg name="avoidance_max_z" default="2.3"/>
-    <arg name="low_speed_states" default="GATE_CROSS,RING_CROSS"/>
+    <arg name="low_speed_states" default="GATE_ALIGN,GATE_CROSS,RING_ALIGN,RING_CROSS"/>
     <arg name="gate1_observe_x" default="8.05"/>
     <arg name="gate1_observe_y" default="2.5"/>
     <arg name="gate1_observe_z" default="1.6"/>

@@ -88,7 +88,7 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
 | `gate1_visible_cycles` (3) | 首门精确对齐与 SAFE_HOLD 恢复的连续可见帧数；仅计不同时间戳，避免短暂可见引起抖动 |
 | `gate2_visible_cycles` (3) | 第二门观测点到位后的连续可见帧数；只计不同时间戳 |
 | `avoidance_max_z` (2.3 m) | bringup 覆盖避障既有 `max_z`，使 2.2 m 观测高度可达；不改变门中心穿越目标高度 |
-| `low_speed_states` (GATE_CROSS,RING_CROSS) | bringup 透传给避障同名 launch arg；默认与避障包一致，不改变任何状态的限速。实飞对照可用 `low_speed_states:=GATE_ALIGN,GATE_CROSS,RING_CROSS` 把首门对齐段纳入 0.30 m/s 限速（#11 避障/视觉取证），属 launch 级试验参数，不改避障源码或阈值 |
+| `low_speed_states` (GATE_ALIGN,GATE_CROSS,RING_ALIGN,RING_CROSS) | bringup 将完整任务中的门环对齐和穿越段统一限制为 0.30 m/s。该默认值来自 #11 实飞对照；避障包单独启动仍保留 `GATE_CROSS,RING_CROSS` 默认值 |
 | `pad_search_dwell` (1.0 s) | 每个候选点至少等待若干个 5 Hz 识别周期 |
 | `pad_match_tolerance` (0.8 m) | 匹配图片中心必须落在三个已知候选点之一的容差内，防止二维码或其他区域误标触发错误降落 |
 | `land_ground_z` / `land_stable_duration` (0.15 m / 1.0 s) | 用 map 相对高度和持续时间确认接地 |
