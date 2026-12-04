@@ -40,6 +40,11 @@ class PassageDetectorTest(unittest.TestCase):
                 scores = detector.gate_scores(centers, camera, projection(visible_negative_wall),
                                               middle_wall_minimum=5)
                 np.testing.assert_array_equal(scores, expected)
+        for visible_negative_wall, expected in ((10, 1.0), (9, 0.0), (0, 0.0)):
+            with self.subTest(visible_negative_wall=visible_negative_wall):
+                scores = detector.gate_scores(centers, camera, projection(visible_negative_wall),
+                                              middle_wall_minimum=3, require_long_wall=True)
+                self.assertEqual(scores[1], expected)
 
     def test_black_half_frame_cannot_supply_a_wall_edge_or_clear_gap(self):
         frame = np.full((48, 64), 120, dtype=np.uint8)

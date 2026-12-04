@@ -38,6 +38,11 @@ GATE2_OBSERVATION_YAW = tuple(rpy_to_matrix((radians(0.9), 0.0, radians(yaw)))
 GATE2_CROSS_ATTITUDE = tuple(rpy_to_matrix((radians(0.25), radians(-0.55), radians(yaw)))
                              for yaw in (2.5, -2.5))
 GATE2_CROSS_HYPOTHESES = tuple((height, GATE2_CROSS_ATTITUDE) for height in (0.10, 0.14, 0.06))
+GATE2_CLIPPED_ATTITUDE = tuple(
+    rpy_to_matrix(tuple(map(radians, (roll, -0.70, yaw))))
+    for roll, yaw in ((-0.4, 1.5), (0.4, -1.5))
+)
+GATE2_CLIPPED_HYPOTHESES = tuple((height, GATE2_CLIPPED_ATTITUDE) for height in (0.09, 0.11, 0.07))
 GATE_GAP_X, GATE_GAP_Y = np.meshgrid(
     np.linspace(-0.23, 0.23, 19), np.linspace(-0.34, 0.34, 29), indexing="ij"
 )
@@ -212,10 +217,14 @@ class PassageDetector:
                 cross_approach = (0.23 <= distance_to_gate < 0.85
                                   and camera_position[2] - self.offset[2] <= 1.65
                                   and scores[best] < GATE_SCORE_MIN)
+                clipped_approach = (has_middle_track and gate_distance is None
+                                    and 0.80 <= distance_to_gate <= 1.10
+                                    and 1.55 <= camera_position[2] - self.offset[2] <= 1.90
+                                    and scores[best] < GATE_SCORE_MIN)
                 extra_retry = low_approach or observation_approach or cross_approach
                 regular_retry = retry and scores[best] < GATE2_RETRY_SCORE_MIN
                 if (image_stamp != previous_stamp
-                        and (regular_retry or tracked_approach or extra_retry)
+                        and (regular_retry or tracked_approach or extra_retry or clipped_approach)
                         and edges.any()):
                     standard_search = GATE2_LOW_HYPOTHESES if low_approach else GATE2_ATTITUDE_HYPOTHESES
                     search = standard_search if regular_retry or tracked_approach or low_approach else ()
@@ -231,6 +240,14 @@ class PassageDetector:
                         centers_map, drone_position, map_from_base, camera_translation, base_from_camera,
                         gate_distances, tracked_x, search,
                     )
+                    if match is None and clipped_approach:
+                        # Keep the confirmed opening and fit both walls even
+                        # when one ground edge meets the top of the image.
+                        match = self._retry_gate2_attitude(
+                            centers_map, drone_position, map_from_base, camera_translation, base_from_camera,
+                            gate_distances, [x for x, _ in recent], GATE2_CLIPPED_HYPOTHESES,
+                            allow_clipped=True,
+                        )
                     if match is not None:
                         retry = retry or extra_retry
                         scores, best, margin = match
@@ -276,7 +293,7 @@ class PassageDetector:
         return detections
 
     def _retry_gate2_attitude(self, centers, drone_position, map_from_base, camera_translation,
-                              base_from_camera, distances, tracked_x, search):
+                              base_from_camera, distances, tracked_x, search, *, allow_clipped=False):
         middle = self.offset[1] - 1.5
         # Compare both yaw signs for each height and attitude hypothesis.
         for height, corrections in search:
@@ -289,7 +306,11 @@ class PassageDetector:
                 def sample(points):
                     return distances(points, position, rotation)
 
-                scores = self.gate_scores(centers, position, sample)
+                if allow_clipped:
+                    scores = self.gate_scores(centers, position, sample, middle_wall_minimum=3,
+                                              require_long_wall=True)
+                else:
+                    scores = self.gate_scores(centers, position, sample)
                 best = int(np.argmax(scores))
                 x, lane, _ = centers[best]
                 if (lane != middle or abs(position[1] - lane) > 0.40
@@ -633,7 +654,8 @@ class PassageDetector:
         silhouette = np.minimum(*sides)
         return np.where(abs(dx) <= 0.18, np.maximum(baseline, silhouette), baseline)
 
-    def gate_scores(self, centers, camera_position, distances, *, middle_wall_minimum=10):
+    def gate_scores(self, centers, camera_position, distances, *, middle_wall_minimum=10,
+                    require_long_wall=False):
         # The outer openings each have one door segment, the middle one has two.
         faces = centers.copy()
         faces[:, 2] = self.offset[2]
@@ -654,7 +676,12 @@ class PassageDetector:
                    * visible_mean(pos_gap > 6, pos_gap, 6))
             neg = (visible_mean(np.maximum(0.0, 1.0 - neg_wall / 10.0), neg_wall, wall_minimum)
                    * visible_mean(neg_gap > 6, neg_gap, 6))
-            face_scores.append(np.where(left, neg, np.where(right, pos, np.minimum(pos, neg))))
+            middle = np.minimum(pos, neg)
+            if require_long_wall:
+                long_wall = np.maximum(np.isfinite(pos_wall).sum(axis=1),
+                                       np.isfinite(neg_wall).sum(axis=1)) >= 10
+                middle = np.where(long_wall, middle, 0.0)
+            face_scores.append(np.where(left, neg, np.where(right, pos, middle)))
 
         # From inside the opening the bottom of the wall's end face remains
         # visible even when the long edges on either face are occluded.
