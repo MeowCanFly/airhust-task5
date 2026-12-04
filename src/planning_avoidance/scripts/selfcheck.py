@@ -17,6 +17,7 @@
   5 safe_hold         /mission/state=SAFE_HOLD → 原地保持
   6 low_speed         GATE_CROSS → 水平速度 ≤ ~low_v_max
   7 input_recovery    正常绕行 → valid=false 悬停 → 恢复 valid=true 重新绕行（#46）
+  8 near_brake        柱心 0.3 m → 删除朝柱分量且水平速度 ≤ ~near_stop_speed（#80）
 """
 
 import math
@@ -94,6 +95,18 @@ def check_low_speed(samples):
     return vmax <= LOW_SPEED_LIMIT, "max_speed=%.3f m/s, %s" % (vmax, detail)
 
 
+def check_near_brake(samples):
+    """#80：近距柱子必须显著降速，且不得继续朝 +x 柱心前进。"""
+    ok, detail = check_stream(samples, 2.0)
+    if not ok:
+        return False, detail
+    vmax = max(_speeds(samples))
+    max_vx = max(sp.velocity.x for _, sp in samples)
+    return (vmax <= 0.16 and max_vx <= 0.01,
+            "max_speed=%.3f, max_vx=%.3f, %s" %
+            (vmax, max_vx, detail))
+
+
 class SelfCheck(object):
 
     def __init__(self):
@@ -140,6 +153,12 @@ class SelfCheck(object):
             arr.obstacles.append(o)
         elif self.obs_mode == "empty":
             arr.valid = True
+        elif self.obs_mode == "near":
+            arr.valid = True
+            o = Obstacle()
+            o.center.x, o.center.y, o.center.z = 0.3, 0.0, 0.0
+            o.radius, o.height = 0.1, 1.5
+            arr.obstacles.append(o)
         else:                      # invalid：故意带假柱子，验证下游必须忽略内容
             arr.valid = False
             o = Obstacle()
@@ -164,6 +183,11 @@ class SelfCheck(object):
 
     # ---- 场景 ----
     def scenario(self, name, state, obs_mode, pose, goal, duration, check):
+        # 先让近邻记忆自然过期，避免上一场景的柱子注入本场景的“正常空列表”。
+        self.obs_mode = "empty"
+        self.state_name = "CROSS_OBSTACLES"
+        self.pub_state.publish(String(data="CROSS_OBSTACLES"))
+        rospy.sleep(0.45)
         self.state_name = state
         self.obs_mode = obs_mode
         self.pose_xyz = pose
@@ -231,6 +255,8 @@ class SelfCheck(object):
                       near_pillar, goal, 3.0, check_detour)
         self.scenario("valid_empty", "CROSS_OBSTACLES", "empty",
                       near_pillar, goal, 3.0, check_flies)
+        self.scenario("near_brake", "CROSS_OBSTACLES", "near",
+                      (0.0, 0.0, 1.2), goal, 2.0, check_near_brake)
         self.scenario("invalid_hover", "CROSS_OBSTACLES", "invalid",
                       near_pillar, goal, 2.0,
                       lambda s: check_hover(s, warmup=0.3))

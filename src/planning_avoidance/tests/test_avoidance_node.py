@@ -68,17 +68,20 @@ def feed_goal(x=7.0, y=0.0, z=1.2):
     ros_stubs.fire("/mission/goal", msg)
 
 
-def feed_obstacles(pillars=(), valid=True):
+def feed_obstacles(pillars=(), valid=True, stamp_sec=None):
     arr = ObstacleArray()
-    arr.header.stamp = _now()
+    arr.header.stamp = (_now() if stamp_sec is None
+                        else ros_stubs._Time(stamp_sec))
     arr.header.frame_id = "map"
     arr.valid = valid
-    for (x, y) in pillars:
+    for pillar in pillars:
+        x, y = pillar[:2]
+        radius = pillar[2] if len(pillar) > 2 else 0.1
         ob = Obstacle()
         ob.center.x = x
         ob.center.y = y
         ob.center.z = 0.0
-        ob.radius = 0.1
+        ob.radius = radius
         ob.height = 1.5
         arr.obstacles.append(ob)
     ros_stubs.fire("/pointcloud/obstacles", arr)
@@ -413,6 +416,21 @@ class TestWallAndBoundsParams(unittest.TestCase):
         node = make_node({"~bounds": "0,0,0,0"})
         self.assertIsNone(node._bounds)
 
+    def test_near_params_loaded_and_memory_capped_to_timeout(self):
+        node = make_node({
+            "~body_half_width": 0.2,
+            "~near_stop_surface": 0.12,
+            "~near_slow_surface": 0.7,
+            "~near_stop_speed": 0.2,
+            "~near_obstacle_memory": 2.0,
+        })
+        self.assertAlmostEqual(node._params.body_half_width, 0.2)
+        self.assertAlmostEqual(node._params.near_stop_surface, 0.12)
+        self.assertAlmostEqual(node._params.near_slow_surface, 0.7)
+        self.assertAlmostEqual(node._params.near_stop_speed, 0.2)
+        self.assertAlmostEqual(node._near_obstacle_memory,
+                               node._obstacle_timeout)
+
 
 class TestIssue13YawAndHoverAnchor(unittest.TestCase):
     """#13：精确穿越阶段偏航冻结 + 悬停位置锚定。"""
@@ -552,6 +570,127 @@ class TestIssue13YawAndHoverAnchor(unittest.TestCase):
         tick()
         self.assertGreater(last_sp().velocity.x, 0.0)
         self.assertIsNone(node._hover_anchor)
+
+
+class TestIssue80NearRangeSafety(unittest.TestCase):
+    """#80：近距制动与单帧有效空列表短时记忆。"""
+
+    def test_pillar_at_03m_center_distance_brakes(self):
+        node = make_node()
+        prime(node, pillars=[(0.3, 0.0)])
+        tick()
+        sp = last_sp()
+        self.assertLessEqual(
+            math.hypot(sp.velocity.x, sp.velocity.y), 0.15 + 1e-9)
+        self.assertLessEqual(sp.velocity.x, 0.0)
+
+    def test_valid_empty_does_not_clear_recent_near_obstacle(self):
+        node = make_node()
+        prime(node, pillars=[(0.3, 0.0)])
+        tick()
+        feed_pose()
+        feed_obstacles([])
+        tick()
+        sp = last_sp()
+        self.assertLessEqual(
+            math.hypot(sp.velocity.x, sp.velocity.y), 0.15 + 1e-9)
+        self.assertLessEqual(sp.velocity.x, 0.0)
+
+    def test_delayed_valid_empty_stays_braked_at_02s(self):
+        node = make_node()
+        ros_stubs.advance(1.0)  # header.stamp=0 被视为缺省时刻，用非零基线测真实滞后
+        prime(node, pillars=[(0.3, 0.0)])
+        tick()
+        ros_stubs.advance(0.2)
+        feed_pose()
+        feed_obstacles([], stamp_sec=1.0)  # 等效 0.2 s 障碍输出延迟
+        tick()
+        sp = last_sp()
+        self.assertLessEqual(
+            math.hypot(sp.velocity.x, sp.velocity.y), 0.15 + 1e-9)
+        self.assertLessEqual(sp.velocity.x, 0.0)
+
+    def test_memory_expires_and_navigation_recovers(self):
+        node = make_node()
+        prime(node, pillars=[(0.3, 0.0)])
+        tick()
+        feed_pose()
+        feed_obstacles([])
+        tick()
+        ros_stubs.advance(0.4)
+        feed_pose()
+        feed_state()
+        feed_obstacles([])
+        tick()
+        self.assertGreater(last_sp().velocity.x, 0.0)
+        self.assertIsNone(node._hover_anchor)
+
+    def test_delayed_beyond_memory_uses_normal_empty_semantics(self):
+        node = make_node()
+        prime(node, pillars=[(0.3, 0.0)])
+        tick()
+        ros_stubs.advance(0.5)
+        feed_pose()
+        feed_state()
+        feed_obstacles([])
+        tick()
+        self.assertGreater(last_sp().velocity.x, 0.0)
+
+    def test_delayed_empty_beyond_input_timeout_hovers(self):
+        node = make_node()
+        ros_stubs.advance(1.0)
+        prime(node, pillars=[(0.3, 0.0)])
+        tick()
+        ros_stubs.advance(0.6)
+        feed_pose()
+        feed_state()
+        feed_obstacles([], stamp_sec=1.0)
+        tick()
+        self.assertEqual(last_sp().velocity.x, 0.0)
+
+    def test_reappeared_obstacle_brakes_again_without_lock(self):
+        node = make_node()
+        prime(node, pillars=[(0.3, 0.0)])
+        tick()
+        feed_pose()
+        feed_obstacles([(2.0, 0.0)])
+        tick()
+        redirected = last_sp()
+        self.assertGreater(
+            math.hypot(redirected.velocity.x, redirected.velocity.y), 0.0)
+        feed_pose()
+        feed_obstacles([(0.3, 0.0)])
+        tick()
+        self.assertLessEqual(
+            math.hypot(last_sp().velocity.x, last_sp().velocity.y),
+            0.15 + 1e-9)
+        self.assertLessEqual(last_sp().velocity.x, 0.0)
+
+    def test_reappeared_outside_stop_zone_resumes_slow_detour(self):
+        node = make_node()
+        prime(node, pillars=[(0.3, 0.0)])
+        tick()
+        feed_pose()
+        feed_obstacles([(0.6, 0.0)])
+        tick()
+        sp = last_sp()
+        self.assertGreater(math.hypot(sp.velocity.x, sp.velocity.y), 0.0)
+        self.assertLessEqual(
+            math.hypot(sp.velocity.x, sp.velocity.y), 0.35 + 1e-9)
+        self.assertGreater(abs(sp.velocity.y), 0.1)
+
+    def test_memory_scope_is_cross_obstacles_only(self):
+        node = make_node()
+        prime(node, state="GATE_CROSS", pillars=[(0.3, 0.0)])
+        tick()
+        self.assertLessEqual(
+            math.hypot(last_sp().velocity.x, last_sp().velocity.y),
+            0.15 + 1e-9)
+        self.assertLessEqual(last_sp().velocity.x, 0.0)
+        feed_pose()
+        feed_obstacles([])
+        tick()
+        self.assertGreater(last_sp().velocity.x, 0.0)
 
 
 class TestIssue46InputRecovery(unittest.TestCase):

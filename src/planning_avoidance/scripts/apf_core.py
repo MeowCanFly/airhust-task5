@@ -91,6 +91,10 @@ class ApfParams(object):
                  z_margin=0.15,
                  reach_tol=0.25,
                  reach_tol_z=0.10,
+                 body_half_width=0.235,
+                 near_stop_surface=0.10,
+                 near_slow_surface=0.65,
+                 near_stop_speed=0.15,
                  min_surface=0.05,
                  stuck_time=3.0,
                  stuck_eps=0.15,
@@ -123,6 +127,14 @@ class ApfParams(object):
         # z 误差 0.215 m 时三维 dist=0.222<0.25 即判到点停 vz，而集成状态机要 z≤0.15
         # 才进 GATE_CROSS，两侧互锁致机体不动。默认 0.10 紧于集成高度容差留裕度。
         self.reach_tol_z = float(reach_tol_z)
+        # 近距安全层（#80）：先算到柱面距离，再扣机体碰撞盒半宽。
+        # body_half_width 与 README 中 iris 碰撞盒半宽 0.235 m 一致；按径向
+        # 半宽近似。near_*_surface 均指"机体包络到柱面"的净距。
+        self.body_half_width = max(0.0, float(body_half_width))
+        self.near_stop_surface = max(0.0, float(near_stop_surface))
+        self.near_slow_surface = max(
+            self.near_stop_surface, float(near_slow_surface))
+        self.near_stop_speed = max(0.0, float(near_stop_speed))
         self.min_surface = float(min_surface)  # 表面距离下限，防除零
         self.stuck_time = float(stuck_time)    # 卡死判定的时间窗口 s
         self.stuck_eps = float(stuck_eps)      # 窗口内最小前进量 m
@@ -157,6 +169,10 @@ class ApfParams(object):
             "tan_align": self.tan_align,
             "z_margin": self.z_margin, "reach_tol": self.reach_tol,
             "reach_tol_z": self.reach_tol_z,
+            "body_half_width": self.body_half_width,
+            "near_stop_surface": self.near_stop_surface,
+            "near_slow_surface": self.near_slow_surface,
+            "near_stop_speed": self.near_stop_speed,
             "min_surface": self.min_surface,
             "stuck_time": self.stuck_time, "stuck_eps": self.stuck_eps,
             "escape_time": self.escape_time, "escape_gain": self.escape_gain,
@@ -308,6 +324,7 @@ class ApfController(object):
             v = min(speed, v_limit)
             vx = fx / speed * v
             vy = fy / speed * v
+        vx, vy = self._limit_near_pillar(vx, vy, pos, obstacles, v_limit)
 
         vz = _clamp(p.k_pz * ez, -p.vz_max, p.vz_max)
 
@@ -327,6 +344,75 @@ class ApfController(object):
             return 0.0, 0.0
         mag = min(p.k_att * d, p.att_max)
         return mag * ex / d, mag * ey / d
+
+    def _nearest_pillar_clearance(self, pos, obstacles):
+        """返回当前高度重叠的最近柱子 (表面距离, 外法向, 中心距离)。"""
+        p = self.p
+        z = pos[2]
+        best = None
+        for ob in obstacles:
+            if z > ob.z + ob.height + p.z_margin:
+                continue
+            if z < ob.z - p.z_margin:
+                continue
+            dx = pos[0] - ob.x
+            dy = pos[1] - ob.y
+            dc = math.hypot(dx, dy)
+            if dc < 1e-9:
+                ux, uy = 1.0, 0.0
+            else:
+                ux, uy = dx / dc, dy / dc
+            surface = dc - ob.radius
+            candidate = (surface, ux, uy, dc)
+            if best is None or surface < best[0]:
+                best = candidate
+        return best
+
+    def _limit_near_pillar(self, vx, vy, pos, obstacles, v_limit):
+        """近距柱体的硬安全层（#80）。
+
+        分级净距 = 中心距 - 柱半径 - 机体碰撞半宽：
+          - 大于 near_slow_surface：不干预 APF；
+          - near_stop_surface..near_slow_surface：线性压低速度上限；
+          - 小于等于 near_stop_surface：再删除朝柱心的速度分量，只保留
+            低速切向/离开分量，避免停死后无法沿柱面脱困；
+          - 中心距 < 0.15 m：直接零水平速度，禁止继续进入柱体投影。
+        """
+        p = self.p
+        nearest = self._nearest_pillar_clearance(pos, obstacles)
+        if nearest is None:
+            return vx, vy
+        surface, ux, uy, center_distance = nearest
+        if center_distance < 0.15:
+            return 0.0, 0.0
+
+        hull_clearance = max(0.0, surface - p.body_half_width)
+        if hull_clearance > p.near_slow_surface:
+            return vx, vy
+
+        if hull_clearance <= p.near_stop_surface:
+            # u 从柱心指向机体；点积为负表示速度朝柱心。
+            inward = vx * ux + vy * uy
+            if inward < 0.0:
+                vx -= inward * ux
+                vy -= inward * uy
+            speed_limit = min(p.near_stop_speed, v_limit)
+        else:
+            span = p.near_slow_surface - p.near_stop_surface
+            ratio = ((hull_clearance - p.near_stop_surface) / span
+                     if span > 1e-9 else 1.0)
+            speed_limit = (p.near_stop_speed
+                           + (v_limit - p.near_stop_speed) * ratio)
+            speed_limit = min(max(speed_limit, 0.0), v_limit)
+
+        speed = math.hypot(vx, vy)
+        if speed > speed_limit:
+            if speed_limit <= 1e-9:
+                return 0.0, 0.0
+            scale = speed_limit / speed
+            vx *= scale
+            vy *= scale
+        return vx, vy
 
     def _repulsive(self, pos, goal, obstacles, walls):
         p = self.p
