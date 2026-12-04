@@ -518,30 +518,52 @@ class StateMachineTest(unittest.TestCase):
         self.assertEqual(machine.state, States.GATE_ALIGN)
         self.assertEqual(machine.goal, Goal(8.05, 2.5, 1.6))
 
-    def test_gate1_observation_still_requires_fresh_visible_target(self):
+    def test_gate1_observation_waits_for_stable_target_at_hold_point(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 1.6))
         common_inputs(machine, 10.1, pose=(8.05, 2.5, 1.6))
         machine.add_passage_targets(PassageBatch(
             stamp=10.1, received=10.1, frame_id="map", targets=[]
         ))
         update(machine, 10.1)
-        self.assertEqual(machine.state, States.SAFE_HOLD)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertEqual(machine.goal, Goal(8.05, 2.5, 1.6))
 
-        for stamp in (10.3, 10.4):
+        common_inputs(machine, 10.2, pose=(8.05, 2.5, 1.6))
+        machine.add_passage_targets(passage(10.2, index=1, visible=True))
+        update(machine, 10.2)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertEqual(machine.passage_visible_count, 1)
+
+        common_inputs(machine, 10.3, pose=(8.05, 2.5, 1.6))
+        machine.add_passage_targets(passage(10.3, index=1, visible=False))
+        update(machine, 10.3)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertEqual(machine.passage_visible_count, 0)
+        self.assertEqual(machine.goal, Goal(8.05, 2.5, 1.6))
+
+        for stamp in (10.4, 10.5, 10.6):
             common_inputs(machine, stamp, pose=(8.05, 2.5, 1.6))
             machine.add_passage_targets(passage(stamp, index=1, visible=True))
             update(machine, stamp)
-            self.assertEqual(machine.state, States.SAFE_HOLD)
-        common_inputs(machine, 10.5, pose=(8.05, 2.5, 1.6))
-        machine.add_passage_targets(passage(10.5, index=1, visible=True))
-        update(machine, 10.5)
+        self.assertTrue(machine.gate1_alignment_locked)
+        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.6))
+
+    def test_gate1_observation_search_times_out(self):
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 1.6))
+        common_inputs(machine, 10.1, pose=(8.05, 2.5, 1.6))
+        machine.add_passage_targets(PassageBatch(
+            stamp=10.1, received=10.1, frame_id="map", targets=[]
+        ))
+        update(machine, 10.1)
         self.assertEqual(machine.state, States.GATE_ALIGN)
 
-        common_inputs(machine, 10.6, pose=(8.05, 2.5, 1.6))
-        machine.add_passage_targets(passage(10.6, index=1, visible=True))
-        update(machine, 10.6)
-        self.assertEqual(machine.state, States.GATE_ALIGN)
-        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.6))
+        now = 10.1 + machine.config.gate_observation_search_timeout + 0.1
+        common_inputs(machine, now, pose=(8.05, 2.5, 1.6))
+        machine.add_passage_targets(PassageBatch(
+            stamp=now, received=now, frame_id="map", targets=[]
+        ))
+        update(machine, now)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
 
     def test_gate1_first_visible_does_not_finish_observation_early(self):
         machine = focused_machine(
@@ -697,7 +719,7 @@ class StateMachineTest(unittest.TestCase):
         self.assertTrue(machine.gate2_alignment_locked)
         self.assertEqual(machine.goal, Goal(10.7, -1.5, 1.6))
 
-    def test_gate2_observation_holds_when_target_is_missing_at_point(self):
+    def test_gate2_observation_waits_when_target_is_missing_at_point(self):
         observation = (10.48, 2.5, 2.28)
         machine = focused_machine(
             States.GATE_ALIGN, initial_pose=observation
@@ -709,7 +731,8 @@ class StateMachineTest(unittest.TestCase):
             stamp=10.1, received=10.1, frame_id="map", targets=[]
         ))
         update(machine, 10.1)
-        self.assertEqual(machine.state, States.SAFE_HOLD)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertEqual(machine.goal, Goal(*observation))
 
     def test_gate1_lock_requires_full_xyz_and_stable_visibility(self):
         machine = focused_machine(
