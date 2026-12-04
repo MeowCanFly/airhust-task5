@@ -93,7 +93,7 @@ def _load_apf_params():
                  "z_margin", "reach_tol", "min_surface",
                  "stuck_time", "stuck_eps", "escape_time", "escape_gain",
                  "escape_rep_scale", "bounds_gain", "bounds_max",
-                 "wall_slide_gain"):
+                 "wall_slide_gain", "rep_goal_decay"):
         setattr(p, name, float(rospy.get_param("~" + name, getattr(p, name))))
     return p
 

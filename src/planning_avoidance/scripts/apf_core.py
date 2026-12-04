@@ -98,7 +98,8 @@ class ApfParams(object):
                  escape_rep_scale=0.5,
                  bounds_gain=1.0,
                  bounds_max=0.8,
-                 wall_slide_gain=1.2):
+                 wall_slide_gain=1.2,
+                 rep_goal_decay=2.0):
         # 引力
         self.k_att = float(k_att)          # 引力增益
         self.att_max = float(att_max)      # 引力幅值上限
@@ -129,6 +130,12 @@ class ApfParams(object):
         # 必须 > att_max：引力沿墙分量最大为 att_max，恒定滑动力才能保证
         # 一直滑到墙端，而不是停在"引力沿墙分量=滑动力"的伪平衡点。
         self.wall_slide_gain = float(wall_slide_gain)
+        # GNRON（目标近障碍不可达）修复：斥力随到目标距离衰减。
+        # 因子 min(1, (dist/rho0)^rep_goal_decay)，dist 为到目标三维距离。
+        # dist>=rho0 时因子=1（避障不变）；目标进入斥力影响区后斥力衰减，
+        # 使"目标贴近墙/柱"时不再被斥力顶在伪平衡点（#11 首门对齐卡 0.38 m）。
+        # rep_goal_decay=0 关闭该衰减（退回纯经典 APF）。
+        self.rep_goal_decay = float(rep_goal_decay)
 
     def copy(self):
         return ApfParams(**self.as_dict())
@@ -147,6 +154,7 @@ class ApfParams(object):
             "escape_rep_scale": self.escape_rep_scale,
             "bounds_gain": self.bounds_gain, "bounds_max": self.bounds_max,
             "wall_slide_gain": self.wall_slide_gain,
+            "rep_goal_decay": self.rep_goal_decay,
         }
 
 
@@ -279,6 +287,11 @@ class ApfController(object):
 
         ax, ay = self._attractive(ex, ey)
         rx, ry, nearest = self._repulsive(pos, goal, obstacles, walls)
+        # GNRON：目标进入斥力影响区（dist<rho0）时按距离衰减斥力，保证目标可达。
+        if p.rep_goal_decay > 0.0 and dist < p.rho0:
+            gf = (dist / p.rho0) ** p.rep_goal_decay
+            rx *= gf
+            ry *= gf
         bx, by = self._bounds_force(pos, bounds)
         fx = ax + rx + bx
         fy = ay + ry + by

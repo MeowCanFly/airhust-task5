@@ -60,6 +60,10 @@ mavros 1.20.1 setpoint_raw.cpp）；节点**不做预转换**，否则双重转�
 1. **引力**：指向目标，局部线性、远处限幅（`att_max`）。
 2. **斥力**：柱子按到柱面距离、墙体按到盒面距离，经典 APF
    `eta*(1/d - 1/rho0)/d²`，截断 `rep_max`；z 不重叠（柱顶/墙顶以上）不产生斥力。
+   **GNRON 修复（#11 首门对齐）**：目标贴近墙/柱（到目标距离 `dist<rho0`）时，
+   斥力 ×`min(1,(dist/rho0)^rep_goal_decay)` 随距离衰减，使目标可达——否则墙斥力
+   会顶住引力，把机体卡在距目标 ~0.38 m 的伪平衡点（首门对齐目标 y=1.5 距正侧墙缘
+   y=1.1 仅 0.4 m）。`dist>=rho0` 时因子=1，柱区避障完全不变；`rep_goal_decay=0` 关闭。
 3. **场地边界**：距边界小于 `bounds_margin` 时向内线性回复力（限幅）。
 4. **柱子切向**：目标方向投影到垂直斥力轴，选更靠近目标的一侧绕行（破除共线死锁）；
    只对前进方向上的柱子生效。
@@ -94,7 +98,7 @@ scripts/mock_inputs.py     开发 mock（normal/empty/invalid/stop 四类语义�
 scripts/selfcheck.py       集成自检（真实 ROS 传输，逐项 PASS/FAIL，#11 首轮联调）
 launch/avoidance.launch    单独启动，全部参数暴露为 arg
 launch/selfcheck.launch    一键自检（avoidance_node + selfcheck，仅需 roscore）
-tests/test_apf_core.py     30 项核心单测
+tests/test_apf_core.py     34 项核心单测
 tests/test_avoidance_node.py  47 项节点契约单测（ROS 桩，无 roscore）
 tests/test_selfcheck.py    23 项自检单测（判定函数 + mock 消息 + 投递 wiring）
 tests/test_layout_regression.py  上游 100 布局 × 5 航线离线回归
@@ -177,6 +181,7 @@ bag 仅含原始 `/livox/lidar` 与位姿，**不含** `/pointcloud/obstacles`�
 | ~rho0 / ~eta / ~rep_max | 1.2 / 0.5 / 1.5 | 斥力影响半径 / 增益 / 限幅 |
 | ~k_tan / ~tan_band / ~tan_align | 0.6 / 1.0 / 0.15 | 柱子切向 |
 | ~wall_slide_gain | 1.2 | 墙体滑动力 = 该值 × att_max |
+| ~rep_goal_decay | 2.0 | GNRON 斥力随到目标距离衰减指数（0 关闭，#11 目标近墙可达） |
 | ~z_margin | 0.15 | z 重叠余量 |
 | ~reach_tol | 0.25 | 到点容差 |
 | ~stuck_time / ~stuck_eps | 3.0 / 0.15 | 卡死窗口 / 最小前进量 |
@@ -188,7 +193,8 @@ bag 仅含原始 `/livox/lidar` 与位姿，**不含** `/pointcloud/obstacles`�
 
 本机（Windows，无 ROS）已跑通：
 
-- `test_apf_core.py`：**30 项通过**（引力/斥力/限幅/z 判定/切向/逃逸/墙/边界/20 组随机柱列）。
+- `test_apf_core.py`：**34 项通过**（引力/斥力/限幅/z 判定/切向/逃逸/墙/边界/20 组随机柱列，
+  及 #11 GNRON 目标近墙可达性：经典 APF 力平衡陷阱复现、修复后单步收敛与闭环到位、远目标斥力不变）。
 - `test_avoidance_node.py`：**47 项通过**（valid 语义、四类输入、超时、锁存目标、
   低速、状态保持、type_mask、ENU 直发、边界夹取、**从不创建服务代理**，
   #13 精确阶段偏航冻结/近目标冻结/悬停锚定抗漂移，
