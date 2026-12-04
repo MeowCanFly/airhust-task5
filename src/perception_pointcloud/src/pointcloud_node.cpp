@@ -231,26 +231,31 @@ private:
       ROS_INFO_THROTTLE(
           2.0,
           "pointcloud: %zu cylinders, input=%zu finite=%zu range=%zu "
-          "roi=%zu voxel=%zu denoised=%zu clusters=%zu",
+          "roi=%zu voxel=%zu denoised=%zu clusters=%zu near_partial=%zu",
           output.obstacles.size(), stats.input_points, stats.finite_points,
           stats.range_points, stats.roi_points, stats.voxel_points,
-          stats.denoised_points, stats.clusters);
+          stats.denoised_points, stats.clusters,
+          stats.near_field_obstacles);
     }
     else
     {
       if (last_logged_valid_ != 0)
         ROS_WARN("pointcloud: scan invalid: %s (input=%zu finite=%zu range=%zu "
-                 "roi=%zu voxel=%zu denoised=%zu clusters=%zu)",
+                 "roi=%zu voxel=%zu denoised=%zu clusters=%zu "
+                 "near_partial=%zu)",
                  error.c_str(), stats.input_points, stats.finite_points,
                  stats.range_points, stats.roi_points, stats.voxel_points,
-                 stats.denoised_points, stats.clusters);
+                 stats.denoised_points, stats.clusters,
+                 stats.near_field_obstacles);
       last_logged_valid_ = 0;
       ROS_WARN_THROTTLE(2.0,
                         "pointcloud: scan invalid: %s (input=%zu finite=%zu "
-                        "range=%zu roi=%zu voxel=%zu denoised=%zu clusters=%zu)",
+                        "range=%zu roi=%zu voxel=%zu denoised=%zu clusters=%zu "
+                        "near_partial=%zu)",
                         error.c_str(), stats.input_points, stats.finite_points,
                         stats.range_points, stats.roi_points, stats.voxel_points,
-                        stats.denoised_points, stats.clusters);
+                        stats.denoised_points, stats.clusters,
+                        stats.near_field_obstacles);
     }
   }
 

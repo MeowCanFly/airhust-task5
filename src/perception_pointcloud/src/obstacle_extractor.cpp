@@ -108,6 +108,8 @@ bool ObstacleExtractor::validate(std::string& error) const
     error = "max_cluster_diameter is too small for allowed cylinders";
   else if (params_.max_radial_error <= 0.0)
     error = "max_radial_error must be positive";
+  else if (params_.near_field_radius < 0.0 || params_.near_min_xy_span <= 0.0)
+    error = "invalid near-field partial-arc limits";
   else
   {
     error.clear();
@@ -146,6 +148,8 @@ bool ObstacleExtractor::extract(const Cloud& sensor_cloud,
     error = "map-from-sensor transform contains non-finite values";
     return finish(false);
   }
+  const Eigen::Vector3d sensor_position =
+      map_from_sensor.cast<double>().translation();
 
   Cloud::Ptr range_filtered(new Cloud);
   range_filtered->reserve(sensor_cloud.size());
@@ -238,6 +242,8 @@ bool ObstacleExtractor::extract(const Cloud& sensor_cloud,
     float max_x = std::numeric_limits<float>::lowest();
     float min_y = std::numeric_limits<float>::max();
     float max_y = std::numeric_limits<float>::lowest();
+    double sum_x = 0.0;
+    double sum_y = 0.0;
     std::vector<float> heights;
     heights.reserve(cluster.indices.size());
     for (int index : cluster.indices)
@@ -249,11 +255,27 @@ bool ObstacleExtractor::extract(const Cloud& sensor_cloud,
       max_x = std::max(max_x, point.x);
       min_y = std::min(min_y, point.y);
       max_y = std::max(max_y, point.y);
+      sum_x += point.x;
+      sum_y += point.y;
       heights.push_back(point.z);
     }
-    if (max_z - min_z < params_.min_vertical_span ||
-        max_x - min_x > params_.max_cluster_diameter ||
+    if (max_x - min_x > params_.max_cluster_diameter ||
         max_y - min_y > params_.max_cluster_diameter)
+      continue;
+
+    const double count = static_cast<double>(cluster.indices.size());
+    const double centroid_x = sum_x / count;
+    const double centroid_y = sum_y / count;
+    Eigen::Matrix<double, 3, 1> centroid;
+    centroid << centroid_x, centroid_y, 0.5 * (min_z + max_z);
+    const double centroid_range = (centroid - sensor_position).norm();
+    const double xy_span = std::max(max_x - min_x, max_y - min_y);
+    const bool near_field =
+        params_.near_field_radius > 0.0 && centroid_range <= params_.near_field_radius;
+    const bool vertical_span_ok =
+        max_z - min_z >= params_.min_vertical_span;
+    if (!vertical_span_ok &&
+        !(near_field && xy_span >= params_.near_min_xy_span))
       continue;
 
     Eigen::Vector2d center;
@@ -261,10 +283,22 @@ bool ObstacleExtractor::extract(const Cloud& sensor_cloud,
     double radial_error = 0.0;
     if (!fitCircle(*denoised, cluster, center, radius, radial_error) ||
         radius < params_.min_radius || radius > params_.max_radius ||
-        radial_error > params_.max_radial_error ||
         center.x() < params_.roi_x_min || center.x() > params_.roi_x_max ||
         center.y() < params_.roi_y_min || center.y() > params_.roi_y_max)
       continue;
+
+    const bool radial_error_ok = radial_error <= params_.max_radial_error;
+    const bool near_partial_arc =
+        near_field && xy_span >= params_.near_min_xy_span &&
+        (!vertical_span_ok || !radial_error_ok);
+    if (!radial_error_ok && !near_partial_arc)
+      continue;
+    if (near_partial_arc)
+    {
+      radius = std::max(radius, 0.5 * xy_span);
+      if (radius > params_.max_radius)
+        continue;
+    }
 
     const std::size_t height_index = static_cast<std::size_t>(
         std::floor(0.98 * static_cast<double>(heights.size() - 1)));
@@ -302,7 +336,11 @@ bool ObstacleExtractor::extract(const Cloud& sensor_cloud,
       }
     }
     if (!merged)
+    {
       obstacles.push_back(cylinder);
+      if (near_partial_arc)
+        ++local_stats.near_field_obstacles;
+    }
   }
 
   std::sort(obstacles.begin(), obstacles.end(),

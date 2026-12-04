@@ -10,6 +10,8 @@
 2. 使用 MAVROS map 位姿与本包 Livox 外参，通过 Eigen 刚体变换得到 map 点云。
 3. 依次执行 `CropBox`、`VoxelGrid`、`StatisticalOutlierRemoval` 和 KdTree 欧氏聚类。
 4. 对每个簇检查垂直跨度、直径、半径和圆周残差，以最小二乘圆拟合中心；合并同一柱体的近中心纵向分片，输出底面中心、半径和高度。
+   贴柱时回波可能退化为一层水平 Livox 环，近场部分弧允许绕过常规垂直跨度和径向残差门槛，
+   但仍要求有足够横向展宽、圆拟合半径在柱体范围内，并取拟合半径与包围半径中的较大值。
 5. 独立 10 Hz 定时器持续发布结果。正常空帧为 `valid=true, obstacles=[]`；启动无输入、输入断流、位姿异常、全无效点或处理异常均为 `valid=false, obstacles=[]`。
 
 地面通过高度和柱区 ROI 过滤，墙体、门、环及视觉区通过 ROI 和形状约束排除。节点不订阅 `/gazebo/model_states`、`/mission/qr_text` 等测试真值。
@@ -42,7 +44,7 @@ catkin_make run_tests_perception_pointcloud
 catkin_test_results build/test_results/perception_pointcloud
 ```
 
-- `obstacle_extractor_test`：圆柱参数、单侧圆弧、碰撞近距圆柱、完整刚体变换、纵向分片合并、相邻柱保留、去噪开关、地面/墙体排除、空帧、无效帧、管线统计和参数校验。
+- `obstacle_extractor_test`：圆柱参数、单侧圆弧、碰撞近距圆柱、近场单环部分弧、远场部分弧拒绝、完整刚体变换、纵向分片合并、相邻柱保留、去噪开关、地面/墙体排除、空帧、无效帧、管线统计和参数校验。
 - `pointcloud_node_test`：启动无数据、正常帧、空帧、全无效帧、断流和恢复，检查 frame、stamp、数组内容和有效标志。
 
 ### 2026-12-01 虚拟机验收
@@ -164,3 +166,5 @@ headless 启动已经修复；默认 Livox 冷启动、首帧延迟和移动柱�
 - `denoise_enabled=true`：默认启用统计去噪；仅用于对照实验时可关闭。
 - `cluster_tolerance`、`min_cluster_points`、`min/max_radius`、`min/max_height`：聚类与圆柱筛选阈值。
 - `duplicate_center_distance=0.30`：合并中心距离不超过该值的圆柱分片，高度取较大值，其余参数按点数加权；设为 0 可关闭合并。
+- `near_field_radius=0.80`、`near_min_xy_span=0.05`：只对传感器近距离内、横向展宽足够的
+  单层部分弧启用受限回退，避免把远处稀疏墙面或单点噪声当作柱子。
