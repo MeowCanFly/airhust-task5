@@ -107,6 +107,7 @@ QR/PAD 或任务 DONE。该轮 `live_gazebo`、seed=42 的日志为
 | 2026-12-02 | `8e2d4f3` + `65fa403` | 42 | `live_gazebo` | PARTIAL | 起飞、悬停和柱区推进已通过；GATE_ALIGN 无 `gate/1` 跟踪目标，进入 SAFE_HOLD/ABORT |
 | 2026-12-05 | `0c74c4b` | 42 | `live_gazebo` | FAIL | 29.602 s gate/1 失锁；34.650 s SAFE_HOLD 超时 ABORT，未进入 GATE_CROSS |
 | 2026-12-05 | `d7ab4d4` | 42 | `live_gazebo` | PARTIAL | 42.052 s 首门越线并到达第二门观测区；gate/2 单帧可见后失锁，50.003 s ABORT |
+| 2026-12-05 | `4e5bef1` | 42 | `live_gazebo` | PASS | 两道门完成，QR `doubao`，真实 `pad_doubao` 落点误差约 0.223 m，75.752 s DONE |
 
 日志目录：`/home/airhust/.ros/log/68628af8-ee43-11f1-999b-9145f61c4a17/`。
 该轮还触发了视觉依赖运行时 AutoUpdate；干净验收环境应先预装依赖并重启，不得依赖运行时安装。
@@ -135,6 +136,16 @@ CameraInfo、MAVROS 位姿、门目标和任务状态；不提交 Git）。
 50.003 s ABORT。证据包：
 [issue78-seed42-gate2-visibility-20261205.tar.gz](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/issue78-seed42-gate2-visibility-20261205.tar.gz)，
 SHA-256 `6a6677cca5fd5220e37574d25b3bf78e3e6a431181299dbf7b0017234e75b7f5`。
+
+`4e5bef1` 随后完成首个真实整机主线通过。状态序列为
+`INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES -> GATE_ALIGN -> GATE_CROSS ->
+GATE_ALIGN -> GATE_CROSS -> QR_INSPECT -> PAD_SEARCH -> PAD_APPROACH -> LAND -> DONE`。
+二维码连续三周期确认 `doubao`；最终 Gazebo 真值位置 `(5.278, -3.998, 0.059)`，
+与真实 `pad_doubao` 中心 `(5.5, -4.0)` 水平误差约 0.223 m。柱区最近水平中心距离
+0.4012 m，未发现进入柱体投影。原始 Livox 765 帧随通过包发布：
+[seed42-full-pass-raw-livox-4e5bef1-20261205.tar.gz](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/seed42-full-pass-raw-livox-4e5bef1-20261205.tar.gz)，
+SHA-256 `2b3eeed1e2c51b000cab01411360ce3192f18f75c3b3dda16753ad26cca74da2`。
+当前多 seed 验收进度为 1/3，后续为 seed 7、2026。
 
 ### 复现命令
 
