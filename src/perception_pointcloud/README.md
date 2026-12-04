@@ -2,6 +2,8 @@
 
 第五关柱体感知包。输入 Livox 原始点云，输出 map 系圆柱障碍物；核心代码、节点、mock 和测试均为 C++。
 
+答辩与验收素材见 [`docs/defense-notes.md`](docs/defense-notes.md)，保持 Markdown 归档。
+
 ## 实现
 
 复用第三关 `07_pipeline.cpp` 的 PCL 处理顺序，不引用或依赖原工作区文件：
@@ -35,7 +37,26 @@ roslaunch perception_pointcloud pointcloud.launch mock:=true mock_scenario:=norm
 rostopic echo /pointcloud/obstacles
 ```
 
-`mock_scenario` 支持 `normal`、`empty`、`invalid`、`stopped`。正常场景包含地面、区外墙体、两根圆柱和一个混入的 NaN 点，并以带 yaw 的 MAVROS 位姿验证坐标变换。`stopped` 在 10 帧后停止点云、继续发送位姿，可检查断流失效和恢复行为。
+`mock_scenario` 支持：
+
+| 场景 | 行为与预期 |
+| --- | --- |
+| `normal` | 地面、区外墙体、两根圆柱和一个 NaN 点；应输出两根完整柱 |
+| `empty` | `valid` 点云但没有柱；应输出 `valid=true, obstacles=[]` |
+| `invalid` | 12 个全 NaN 点；应输出 `valid=false, obstacles=[]` |
+| `near_arc` | 0.8 m 内的单层部分弧；用于验证近场回退和答辩演示 |
+| `bad_frame` | 点云 frame 非 `laser_livox`；应失败输出 |
+| `malformed` | `point_num` 与数组长度不一致；应失败输出 |
+| `stopped` | 发送 `stop_after_scans` 帧后停止点云，位姿继续；超时后应失败输出 |
+| `pose_stopped` | 发送 `stop_after_scans` 帧后停止位姿，点云继续；位姿超时后应失败输出 |
+
+示例：
+
+```bash
+roslaunch perception_pointcloud pointcloud.launch mock:=true mock_scenario:=near_arc
+roslaunch perception_pointcloud pointcloud.launch mock:=true mock_scenario:=bad_frame
+roslaunch perception_pointcloud pointcloud.launch mock:=true mock_scenario:=pose_stopped
+```
 
 ## 测试
 
@@ -45,7 +66,8 @@ catkin_test_results build/test_results/perception_pointcloud
 ```
 
 - `obstacle_extractor_test`：圆柱参数、单侧圆弧、碰撞近距圆柱、近场单环部分弧、远场部分弧拒绝、完整刚体变换、纵向分片合并、相邻柱保留、去噪开关、地面/墙体排除、空帧、无效帧、管线统计和参数校验。
-- `pointcloud_node_test`：启动无数据、正常帧、空帧、全无效帧、断流和恢复，检查 frame、stamp、数组内容和有效标志。
+- `pointcloud_node_test`：启动无数据、正常帧、空帧、全无效帧、错误 frame、`point_num` 不一致、点云断流、位姿断流及恢复，检查 frame、stamp、数组内容和有效标志。
+- `mock_near_arc_node_test`：真实启动 `pointcloud_node + mock_pointcloud_publisher`，验证 `near_arc` 场景经完整 ROS 链路输出一个近柱。
 
 ### 2026-12-01 虚拟机验收
 
