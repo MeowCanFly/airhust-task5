@@ -437,6 +437,30 @@ class StateMachineTest(unittest.TestCase):
         self.assertEqual(machine.state, States.PAD_APPROACH)
         self.assertEqual(machine.goal, Goal(15.0, 2.0, 1.2))
 
+    def test_pad_search_rejects_matching_label_outside_candidate_area(self):
+        machine = focused_machine(States.PAD_SEARCH)
+        common_inputs(machine, 10.1, pose=(15.0, 2.0, 1.2))
+        machine.add_recognitions(RecognitionBatch(
+            stamp=10.1,
+            received=10.1,
+            frame_id="map",
+            items=[
+                RecognitionItem(
+                    label="pad:doubao",
+                    stamp=10.1,
+                    frame_id="map",
+                    confidence=0.9,
+                    x=13.0,
+                    y=0.0,
+                    z=0.0,
+                )
+            ],
+        ))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.PAD_SEARCH)
+        self.assertIsNone(machine.pad_target)
+        self.assertEqual(machine.goal, Goal(15.0, 2.0, 1.2))
+
     def test_pad_search_empty_results_continue_to_next_candidate(self):
         machine = focused_machine(States.PAD_SEARCH)
         common_inputs(machine, 10.1, pose=(15.0, 2.0, 1.2))
