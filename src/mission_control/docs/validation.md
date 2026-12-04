@@ -40,6 +40,14 @@ seed 42 整机实飞，穿越高度和安全间距仍需 VM 验证，不能记�
 src/mission_control/test/test_state_machine.py` 共 36/36 通过。尚未执行 seed 42 整机
 实飞，修复效果与穿门失锁仍需 VM 复验，不能记为通过。
 
+2026-12-04 低速状态透传：`bringup.launch` 新增 `low_speed_states` arg，默认
+`GATE_CROSS,RING_CROSS`（与避障包 `avoidance.launch` 默认值一致，不改变默认行为），透传给
+避障的 include。依据 #11 避障与视觉组取证：把 `GATE_ALIGN` 纳入 0.30 m/s 低速状态能让首门
+对齐段横向速度从 0.80 降到 0.30 m/s、减小坡度并利于门入画；此前集成侧 bringup 未透传该
+arg，导致 `44502fe` 的默认条件 seed 42 复飞未能复现限速架次。该参数只作用于避障 launch，
+不改避障源码、不改阈值、不改接口契约。本地仅执行 launch XML 解析与 `git diff --check`；
+未执行 `catkin_make` 和 seed 42 实飞，限速对照效果待 VM 验证，不能记为通过。
+
 当前 Windows 环境没有 ROS/Gazebo，Agent 未执行 rostest 或完整仿真。
 2026-12-02 用户在 Linux VM 执行 `catkin_make run_tests_mission_control` 和
 `catkin_test_results`：24 tests，0 errors，0 failures，0 skipped。
