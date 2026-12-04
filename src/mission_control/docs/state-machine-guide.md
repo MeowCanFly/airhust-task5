@@ -52,7 +52,7 @@ mission_node.py 发布变化后的 goal/state，并执行服务请求
 | HOVER_3S | 在容差内累计悬停 3 秒 | CROSS_OBSTACLES |
 | CROSS_OBSTACLES | 障碍输入有效，先在 `x=0.5` 爬升到 2.0 m，再前进到 map `x=6.5` | GATE_ALIGN |
 | GATE_ALIGN | 当前 ID 的门可见且未超时，到达门前对齐点 | GATE_CROSS |
-| GATE_CROSS | 继续看到同一个门，沿 map `+x` 到穿越点 | 第二道 GATE_ALIGN 或 QR_INSPECT |
+| GATE_CROSS | 使用对齐时锁存的中心，沿 map `+x` 到穿越点；近平面失锁不更新位置 | 第二道 GATE_ALIGN 或 QR_INSPECT |
 | QR_INSPECT | 在二维码上方，同一 QR 标签连续三个不同图像周期 | PAD_SEARCH |
 | PAD_SEARCH | 依次搜索三个候选点，只接受候选区内的 `pad:<QR类别>` | PAD_APPROACH |
 | PAD_APPROACH | 对准候选区内的匹配图片，最新一周期仍有未超时的匹配结果 | LAND |
@@ -68,7 +68,8 @@ mission_node.py 发布变化后的 goal/state，并执行服务请求
 | --- | --- |
 | 位姿、FCU 状态或 setpoint 超时 | `_flight_precheck()` 进入 SAFE_HOLD 或按严重度 ABORT |
 | 穿柱时障碍输入无效/超时 | `_update_cross_obstacles()` 进入 SAFE_HOLD |
-| 当前门环不可见/超时 | `_current_passage_target()` 拒绝返回目标并进入 SAFE_HOLD |
+| ALIGN 当前门环不可见/超时 | `_current_passage_target()` 拒绝用于对齐；允许固定几何航点搜索，视觉流无效或搜索耗尽则 SAFE_HOLD |
+| CROSS 当前门环不可见 | 不更新锁存中心；视觉流仍新鲜时继续有界穿越，横向/高度离窗则 SAFE_HOLD |
 | QR/PAD 识别输入超时 | `_recognition_stream_usable()` 进入 SAFE_HOLD |
 | 空识别数组 | 属于有效输入；QR 重新计数，PAD_SEARCH 继续搜索 |
 | 同名图片出现在候选区外 | `_pad_item_in_candidate_area()` 拒绝该结果，不更新目标或触发降落 |
