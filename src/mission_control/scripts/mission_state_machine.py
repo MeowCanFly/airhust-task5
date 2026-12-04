@@ -271,7 +271,7 @@ class MissionStateMachine(object):
         self.passage_visible_count = 0
         self.passage_visible_stamp = None
         self.gate1_alignment_locked = False
-        self.gate1_cross_center = None  # type: Optional[Goal]
+        self.gate_cross_center = None  # type: Optional[Goal]
 
         # Recovery and MAVROS service bookkeeping.
         self.resume_state = None
@@ -584,8 +584,8 @@ class MissionStateMachine(object):
         )
         self._set_goal(goal)
         if self._at_goal():
-            if self.config.passage_mode == "gate" and self.current_passage_index == 1:
-                self.gate1_cross_center = Goal(target.x, target.y, target.z)
+            if self.config.passage_mode == "gate":
+                self.gate_cross_center = Goal(target.x, target.y, target.z)
             next_state = (
                 States.GATE_CROSS if self.config.passage_mode == "gate"
                 else States.RING_CROSS
@@ -607,20 +607,23 @@ class MissionStateMachine(object):
             return
         if self.config.passage_mode == "ring":
             self._transition(States.QR_INSPECT, now, "Ring crossed")
-        elif self.current_passage_index == 1:
-            self._finish_first_gate(now, "First gate crossed")
         else:
-            self._transition(States.QR_INSPECT, now, "Both gates crossed")
+            self._finish_gate(now, "Gate %d crossed" % self.current_passage_index)
 
-    def _finish_first_gate(self, now, reason):
-        self.current_passage_index = 2
-        self.gate1_cross_center = None
-        self._transition(States.GATE_ALIGN, now, reason)
+    def _finish_gate(self, now, reason):
+        self.gate_cross_center = None
+        if self.current_passage_index == 1:
+            self.current_passage_index = 2
+            self._transition(States.GATE_ALIGN, now, reason)
+            return
+        self._transition(States.QR_INSPECT, now, reason)
 
-    def _first_gate_cleared_in_hold(self, now):
-        """Confirm clearance while holding, using the center saved at alignment."""
-        center = self.gate1_cross_center
-        if (self.resume_state != States.GATE_CROSS or self.current_passage_index != 1
+    def _gate_cleared_in_hold(self, now):
+        """Confirm gate clearance using the center saved at alignment."""
+        center = self.gate_cross_center
+        if (self.config.passage_mode != "gate"
+                or self.resume_state != States.GATE_CROSS
+                or self.current_passage_index not in (1, 2)
                 or center is None or self.pose is None):
             return False
         passage = self.latest_passage
@@ -834,18 +837,22 @@ class MissionStateMachine(object):
                 and self.fcu.connected and self.fcu.mode != "OFFBOARD"
                 and self._setpoint_alive(now)):
             self._request_service("set_mode", "OFFBOARD", now)
-        first_gate_cleared = self._first_gate_cleared_in_hold(now)
-        blockers = self._recovery_blockers(now, first_gate_cleared)
+        gate_cleared = self._gate_cleared_in_hold(now)
+        blockers = self._recovery_blockers(now, gate_cleared)
         if blockers:
             return
-        if first_gate_cleared:
-            self._finish_first_gate(now, "First gate clearance confirmed in SAFE_HOLD")
+        if gate_cleared:
+            self._finish_gate(
+                now,
+                "Gate %d clearance confirmed in SAFE_HOLD"
+                % self.current_passage_index,
+            )
             return
         resume = self.resume_state
         self.logs.append(("info", "SAFE_HOLD recovered; returning to %s" % resume))
         self._transition(resume, now, "Inputs recovered")
 
-    def _recovery_blockers(self, now, first_gate_cleared=False):
+    def _recovery_blockers(self, now, gate_cleared=False):
         blockers = []
         if not self._fcu_fresh(now) or not self.fcu.connected:
             blockers.append("FCU state")
@@ -864,7 +871,7 @@ class MissionStateMachine(object):
             if (sample is None or not sample.valid or not self._fresh(
                     sample.stamp, now, self.config.obstacle_timeout)):
                 blockers.append("valid obstacles")
-        if self.resume_state in PASSAGE_STATES and not first_gate_cleared:
+        if self.resume_state in PASSAGE_STATES and not gate_cleared:
             sample = self.latest_passage
             kind = "gate" if self.config.passage_mode == "gate" else "ring"
             valid_target = (
