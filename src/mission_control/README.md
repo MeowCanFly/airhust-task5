@@ -42,7 +42,8 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
   `(8.05, 2.50, 1.60)`。第一门越线后，gate/2 尚未跟踪时先前往第二门观测点
   `(10.48, 2.50, 2.28)`。两道门都必须完整 XYZ 到点，并取得新鲜
   `visible=true` 的当前门目标，才允许继续精确对齐。这些点来自 #13 的定点验证，
-  不读取 Gazebo 真值。
+  不读取 Gazebo 真值。两道门的 `GATE_ALIGN` 高度均为 1.60 m，`GATE_CROSS`
+  使用视觉给出的通道中心高度。
 - 首门观测点到位按完整 XYZ 容差判断：水平误差必须进入 `position_xy_tolerance`，且高度
   误差进入 `position_z_tolerance`；仅越过观测点 x 不算到位，必须同时满足 y 与 z 容差。
   首次可见不会提前结束观测；精确对齐和 SAFE_HOLD 恢复均要求连续
@@ -83,6 +84,7 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
 | `gate1_observe_x/y/z` (8.05 / 2.50 / 1.60 m) | seed 42 实飞验证的首门观测点；2.20 m 会让下降过程快速失锁 |
 | `gate2_observe_x/y/z` (10.48 / 2.50 / 2.28 m) | 首门越线后 gate/2 未入画时的接近点，来自门 2 隔离段验证 |
 | `gate1_align_z` (1.60 m) | #11 视觉组 0673a47 实飞低位失锁对照：保持实测航向时机高 1.60 m 为 12/12 可观测；只改首门 GATE_ALIGN 目标高度，穿越高度仍需实飞验证 |
+| `gate2_align_z` (1.60 m) | 第二门观测点降到 2.28 m 后先在 1.60 m 对齐；穿越段仍使用视觉目标 z=1.00 m |
 | `gate1_visible_cycles` (3) | 首门精确对齐与 SAFE_HOLD 恢复的连续可见帧数；仅计不同时间戳，避免短暂可见引起抖动 |
 | `gate2_visible_cycles` (3) | 第二门观测点到位后的连续可见帧数；只计不同时间戳 |
 | `avoidance_max_z` (2.3 m) | bringup 覆盖避障既有 `max_z`，使 2.2 m 观测高度可达；不改变门中心穿越目标高度 |
