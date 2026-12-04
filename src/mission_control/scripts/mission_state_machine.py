@@ -576,6 +576,10 @@ class MissionStateMachine(object):
 
     def _update_passage_align(self, now):
         """Track the current visible gate/ring and approach its alignment pose."""
+        if (self.config.passage_mode == "gate"
+                and self._gate_observation_locked()):
+            self._update_committed_gate_alignment(now)
+            return
         observation_pending = self._gate_observation_pending()
         observation_goal = self._gate_observation_goal()
         observation_search = (
@@ -621,11 +625,18 @@ class MissionStateMachine(object):
                     now,
                 )
             return
+        align_z = target.z
         if observation_goal is not None:
             if observation_pending:
                 self._set_goal(observation_goal)
                 if not self._at_goal():
                     return
+            if (self.config.passage_mode == "gate"
+                    and self.current_passage_index == 1):
+                align_z = self.config.gate1_align_z
+            elif (self.config.passage_mode == "gate"
+                    and self.current_passage_index == 2):
+                align_z = self.config.gate2_align_z
             visible_cycles = (
                 self.config.gate1_visible_cycles
                 if self.current_passage_index == 1
@@ -643,17 +654,12 @@ class MissionStateMachine(object):
                     self.gate1_alignment_locked = True
                 else:
                     self.gate2_alignment_locked = True
+                self.gate_cross_center = Goal(target.x, target.y, align_z)
                 self.logs.append((
                     "info",
-                    "Gate %d precise alignment locked" % self.current_passage_index,
+                    "Gate %d center committed from stable observation"
+                    % self.current_passage_index,
                 ))
-        align_z = target.z
-        if (self.config.passage_mode == "gate"
-                and self.current_passage_index == 1):
-            align_z = self.config.gate1_align_z
-        elif (self.config.passage_mode == "gate"
-                and self.current_passage_index == 2):
-            align_z = self.config.gate2_align_z
         goal = Goal(
             target.x - self.config.passage_align_distance,
             target.y,
@@ -661,12 +667,40 @@ class MissionStateMachine(object):
         )
         self._set_goal(goal)
         if self._at_goal():
-            self.gate_cross_center = Goal(target.x, target.y, align_z)
             next_state = (
                 States.GATE_CROSS if self.config.passage_mode == "gate"
                 else States.RING_CROSS
             )
             self._transition(next_state, now, "Passage alignment reached")
+
+    def _update_committed_gate_alignment(self, now):
+        """Move to the gate-front alignment point without requiring near-plane visibility."""
+        sample = self.latest_passage
+        if sample is None:
+            if now - self.state_since > self.config.passage_timeout:
+                self._enter_safe_hold("No passage stream during committed alignment", now)
+            return
+        if not sample.valid:
+            self._enter_safe_hold(
+                "Invalid passage input during committed alignment: %s"
+                % sample.error,
+                now,
+            )
+            return
+        if not self._fresh(sample.stamp, now, self.config.passage_timeout):
+            self._enter_safe_hold("Passage stream timed out during committed alignment", now)
+            return
+        center = self.gate_cross_center
+        if center is None:
+            self._enter_safe_hold("Committed gate alignment has no center", now)
+            return
+        self._set_goal(Goal(
+            center.x - self.config.passage_align_distance,
+            center.y,
+            center.z,
+        ))
+        if self._at_goal():
+            self._transition(States.GATE_CROSS, now, "Committed gate alignment reached")
 
     def _update_passage_cross(self, now):
         """Complete one bounded crossing from the aligned, committed center."""
@@ -1054,6 +1088,12 @@ class MissionStateMachine(object):
                         or abs(self.pose.z - center.z)
                         > self.config.position_z_tolerance):
                     blockers.append("committed crossing alignment")
+            elif (self.resume_state == States.GATE_ALIGN
+                  and self._gate_observation_locked()):
+                if not stream_usable:
+                    blockers.append("fresh passage stream")
+                if self.gate_cross_center is None:
+                    blockers.append("committed gate center")
             else:
                 valid_target = (
                     stream_usable

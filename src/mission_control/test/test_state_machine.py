@@ -722,8 +722,9 @@ class StateMachineTest(unittest.TestCase):
             self.assertEqual(machine.state, States.GATE_ALIGN)
             self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.6))
 
-    def test_gate1_locked_alignment_recovers_to_precise_goal_after_loss(self):
+    def test_gate1_committed_alignment_continues_after_visual_loss(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 1.6))
+        machine.config.max_position_jump = 10.0
         for stamp in (10.1, 10.2, 10.3):
             common_inputs(machine, stamp, pose=(8.05, 2.5, 1.6))
             machine.add_passage_targets(passage(stamp, index=1, visible=True))
@@ -733,23 +734,13 @@ class StateMachineTest(unittest.TestCase):
         common_inputs(machine, 10.4, pose=(8.05, 2.5, 1.6))
         machine.add_passage_targets(passage(10.4, index=1, visible=False))
         update(machine, 10.4)
-        self.assertEqual(machine.state, States.SAFE_HOLD)
-        self.assertTrue(machine.gate1_alignment_locked)
-
-        for stamp, pose in (
-            (10.5, (8.05, 2.5, 1.6)),
-            (10.6, (7.95, 2.0, 1.7)),
-            (10.7, (7.76, 1.5, 1.0)),
-        ):
-            common_inputs(machine, stamp, pose=pose)
-            machine.add_passage_targets(passage(stamp, index=1, visible=True))
-            update(machine, stamp)
         self.assertEqual(machine.state, States.GATE_ALIGN)
-
-        common_inputs(machine, 10.8, pose=(7.76, 1.5, 1.0))
-        machine.add_passage_targets(passage(10.8, index=1, visible=True))
-        update(machine, 10.8)
+        self.assertTrue(machine.gate1_alignment_locked)
         self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.6))
+
+        common_inputs(machine, 10.8, pose=(7.8, -2.5, 1.6))
+        update(machine, 10.8)
+        self.assertEqual(machine.state, States.GATE_CROSS)
 
     def test_gate_align_heights_do_not_change_ring(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(10.7, -1.5, 1.6))

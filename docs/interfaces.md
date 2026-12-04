@@ -62,7 +62,7 @@
 - `kind` 使用 `PassageTarget.KIND_GATE` 或 `PassageTarget.KIND_RING`。
 - 门按 map x 从小到大编号为 `index=1`、`index=2`，方环固定为 `index=1`。同一数组中 `kind + index` 必须唯一。
 - `pose.position` 为通道中心的 map 估计位置。`pose.orientation` 的局部 `+x` 轴指向期望通过方向，主线为 map `+x`。
-- `visible=true` 表示当前周期有可靠观测。`visible=false` 时 pose 只能作为历史估计，状态机不得进入或恢复 `ALIGN`。若已取得连续可见且完整 XYZ 对齐，状态机可锁存该次中心并执行一次有界 `CROSS`；视觉数组本身仍须有效且未超时，横向/高度离开容差立即停止。
+- `visible=true` 表示当前周期有可靠观测。`visible=false` 时 pose 只能作为历史估计，状态机不得开始或重试观测搜索。若已在安全观测点取得连续可见，状态机可锁存该次中心，先移动到门前固定对齐点，再执行一次有界 `CROSS`；视觉数组本身仍须有效且未超时，横向/高度离开容差立即停止。
 - 置信度范围为 0 到 1。目标切换时必须保持 kind 和 index 稳定，不得在相邻帧交换两道门的 ID。
 
 ## 4. 状态机契约
