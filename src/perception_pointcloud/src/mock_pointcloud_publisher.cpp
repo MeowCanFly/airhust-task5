@@ -37,6 +37,23 @@ void addCylinder(Cloud& cloud, double x, double y)
   }
 }
 
+void addNearArc(Cloud& cloud)
+{
+  for (int index = 0; index < 32; ++index)
+  {
+    const double angle = -0.55 + 1.10 * index / 31.0;
+    for (int level = 0; level < 5; ++level)
+    {
+      pcl::PointXYZI point;
+      point.x = 0.6 + 0.1 * std::cos(angle);
+      point.y = 0.1 * std::sin(angle);
+      point.z = 1.23 + 0.035 * level;
+      point.intensity = 50.0;
+      cloud.push_back(point);
+    }
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -47,7 +64,9 @@ int main(int argc, char** argv)
 
   const std::string scenario = pnh.param<std::string>("scenario", "normal");
   if (scenario != "normal" && scenario != "empty" &&
-      scenario != "invalid" && scenario != "stopped")
+      scenario != "invalid" && scenario != "stopped" &&
+      scenario != "near_arc" && scenario != "bad_frame" &&
+      scenario != "malformed" && scenario != "pose_stopped")
   {
     ROS_FATAL("Unknown mock scenario: %s", scenario.c_str());
     return 1;
@@ -112,6 +131,13 @@ int main(int argc, char** argv)
 
   Cloud normal_cloud;
   pcl::transformPointCloud(map_cloud, normal_cloud, map_from_sensor.inverse().cast<float>());
+  Cloud near_arc_cloud;
+  {
+    Cloud near_arc_map;
+    addNearArc(near_arc_map);
+    pcl::transformPointCloud(
+        near_arc_map, near_arc_cloud, map_from_sensor.inverse().cast<float>());
+  }
   const float nan = std::numeric_limits<float>::quiet_NaN();
   pcl::PointXYZI invalid_point;
   invalid_point.x = invalid_point.y = invalid_point.z = nan;
@@ -130,12 +156,18 @@ int main(int argc, char** argv)
   {
     const ros::Time stamp = ros::Time::now();
     pose.header.stamp = stamp;
-    pose_publisher.publish(pose);
+    if (scenario != "pose_stopped" || scan_count < stop_after_scans)
+      pose_publisher.publish(pose);
 
     if (scenario != "stopped" || scan_count < stop_after_scans)
     {
       Cloud cloud;
-      if (scenario == "normal" || scenario == "stopped")
+      if (scenario == "normal" || scenario == "stopped" ||
+          scenario == "pose_stopped")
+        cloud = normal_cloud;
+      else if (scenario == "near_arc")
+        cloud = near_arc_cloud;
+      else if (scenario == "bad_frame" || scenario == "malformed")
         cloud = normal_cloud;
       else if (scenario == "invalid")
       {
@@ -147,9 +179,10 @@ int main(int argc, char** argv)
 
       livox_ros_driver2::CustomMsg message;
       message.header.stamp = stamp;
-      message.header.frame_id = "laser_livox";
+      message.header.frame_id = scenario == "bad_frame" ? "bad_frame" : "laser_livox";
       message.lidar_id = 0;
-      message.point_num = cloud.size();
+      message.point_num =
+          scenario == "malformed" ? cloud.size() + 1 : cloud.size();
       message.points.reserve(cloud.size());
       for (std::size_t index = 0; index < cloud.size(); ++index)
       {
