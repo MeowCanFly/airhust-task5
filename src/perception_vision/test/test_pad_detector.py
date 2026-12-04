@@ -10,7 +10,7 @@ import numpy as np
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE_DIR / "scripts"))
 
-from detectors.pad import PadDetector
+from detectors.pad import PadDetection, PadDetector
 
 
 class FakeBox:
@@ -40,6 +40,18 @@ class FakeModel:
 
 
 class PadDetectorTest(unittest.TestCase):
+    def test_requires_unclipped_bounds_for_projection(self):
+        shape = (480, 640, 3)
+        visible = PadDetection("doubao", 0.95, np.array([20, 20, 200, 200]))
+        self.assertTrue(visible.has_projectable_center(shape))
+        self.assertTrue(visible.contains((50, 50)))
+        self.assertFalse(visible.contains((250, 50)))
+        for bounds in ([0.5, 20, 200, 200], [20, 0, 200, 200],
+                       [20, 20, 639.9, 200], [20, 20, 200, 479.9]):
+            with self.subTest(bounds=bounds):
+                cropped = PadDetection("doubao", 0.95, np.array(bounds))
+                self.assertFalse(cropped.has_projectable_center(shape))
+
     def test_filters_labels_and_returns_box_centers(self):
         model = FakeModel()
         detector = PadDetector("unused.onnx", confidence=0.6, model=model)
