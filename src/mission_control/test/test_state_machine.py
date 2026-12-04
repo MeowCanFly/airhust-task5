@@ -146,7 +146,7 @@ class StateMachineTest(unittest.TestCase):
         )
         for name, pose, vision_fresh, obstacles_valid, offboard, crossed in cases:
             with self.subTest(name=name):
-                observation = (8.05, 2.5, 2.2)
+                observation = (8.05, 2.5, 1.6)
                 machine = focused_machine(States.GATE_ALIGN, initial_pose=observation)
                 machine.config.max_position_jump = 6.0  # Skip travel between test waypoints.
                 for stamp in (10.1, 10.2, 10.3):
@@ -198,21 +198,23 @@ class StateMachineTest(unittest.TestCase):
                     States.GATE_ALIGN, initial_pose=alignment
                 )
                 machine.current_passage_index = 2
+                machine.gate2_alignment_locked = True
                 machine._transition(States.GATE_ALIGN, 10.0, "test gate 2 setup")
-                machine.add_passage_targets(passage(10.1, index=2))
-                common_inputs(machine, 10.1, pose=alignment)
-                update(machine, 10.1)
+                for stamp in (10.1, 10.2, 10.3):
+                    machine.add_passage_targets(passage(stamp, index=2))
+                    common_inputs(machine, stamp, pose=alignment)
+                    update(machine, stamp)
                 self.assertEqual(machine.state, States.GATE_CROSS)
 
-                common_inputs(machine, 10.2, pose=(11.1, -1.5, 1.0))
+                common_inputs(machine, 10.4, pose=(11.1, -1.5, 1.0))
                 machine.add_passage_targets(
-                    passage(10.2, index=2, visible=False)
+                    passage(10.4, index=2, visible=False)
                 )
-                update(machine, 10.2)
+                update(machine, 10.4)
                 self.assertEqual(machine.state, States.SAFE_HOLD)
                 held_goal = machine.goal
 
-                now = 10.9
+                now = 11.1
                 common_inputs(
                     machine,
                     now,
@@ -290,7 +292,7 @@ class StateMachineTest(unittest.TestCase):
 
         for _ in range(3):
             now += 0.1
-            common_inputs(machine, now, pose=(8.05, 2.5, 2.2))
+            common_inputs(machine, now, pose=(8.05, 2.5, 1.6))
             machine.add_passage_targets(passage(now, index=1))
             update(machine, now)
         self.assertTrue(machine.gate1_alignment_locked)
@@ -309,6 +311,22 @@ class StateMachineTest(unittest.TestCase):
         update(machine, now)
         self.assertEqual(machine.state, States.GATE_ALIGN)
         self.assertEqual(machine.current_passage_index, 2)
+
+        now += 0.1
+        common_inputs(machine, now, pose=(9.4, -2.5, 1.0))
+        machine.add_passage_targets(PassageBatch(
+            stamp=now, received=now, frame_id="map", targets=[]
+        ))
+        update(machine, now)
+        self.assertEqual(machine.goal, Goal(10.48, 2.5, 2.28))
+
+        for _ in range(3):
+            now += 0.1
+            common_inputs(machine, now, pose=(10.48, 2.5, 2.28))
+            machine.add_passage_targets(passage(now, index=2))
+            update(machine, now)
+        self.assertTrue(machine.gate2_alignment_locked)
+        self.assertEqual(machine.goal, Goal(10.7, -1.5, 1.0))
 
         now += 0.1
         common_inputs(machine, now, pose=(10.7, -1.5, 1.0))
@@ -474,11 +492,11 @@ class StateMachineTest(unittest.TestCase):
         ))
         update(machine, 10.1)
         self.assertEqual(machine.state, States.GATE_ALIGN)
-        self.assertEqual(machine.goal, Goal(8.05, 2.5, 2.2))
+        self.assertEqual(machine.goal, Goal(8.05, 2.5, 1.6))
 
     def test_gate1_observation_still_requires_fresh_visible_target(self):
-        machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 2.2))
-        common_inputs(machine, 10.1, pose=(8.05, 2.5, 2.2))
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 1.6))
+        common_inputs(machine, 10.1, pose=(8.05, 2.5, 1.6))
         machine.add_passage_targets(PassageBatch(
             stamp=10.1, received=10.1, frame_id="map", targets=[]
         ))
@@ -486,16 +504,16 @@ class StateMachineTest(unittest.TestCase):
         self.assertEqual(machine.state, States.SAFE_HOLD)
 
         for stamp in (10.3, 10.4):
-            common_inputs(machine, stamp, pose=(8.05, 2.5, 2.2))
+            common_inputs(machine, stamp, pose=(8.05, 2.5, 1.6))
             machine.add_passage_targets(passage(stamp, index=1, visible=True))
             update(machine, stamp)
             self.assertEqual(machine.state, States.SAFE_HOLD)
-        common_inputs(machine, 10.5, pose=(8.05, 2.5, 2.2))
+        common_inputs(machine, 10.5, pose=(8.05, 2.5, 1.6))
         machine.add_passage_targets(passage(10.5, index=1, visible=True))
         update(machine, 10.5)
         self.assertEqual(machine.state, States.GATE_ALIGN)
 
-        common_inputs(machine, 10.6, pose=(8.05, 2.5, 2.2))
+        common_inputs(machine, 10.6, pose=(8.05, 2.5, 1.6))
         machine.add_passage_targets(passage(10.6, index=1, visible=True))
         update(machine, 10.6)
         self.assertEqual(machine.state, States.GATE_ALIGN)
@@ -509,7 +527,7 @@ class StateMachineTest(unittest.TestCase):
         machine.add_passage_targets(passage(10.1, index=1, visible=True))
         update(machine, 10.1)
         self.assertEqual(machine.state, States.GATE_ALIGN)
-        self.assertEqual(machine.goal, Goal(8.05, 2.5, 2.2))
+        self.assertEqual(machine.goal, Goal(8.05, 2.5, 1.6))
 
         common_inputs(machine, 10.2, pose=(7.92, 2.70, 2.02))
         machine.add_passage_targets(passage(10.2, index=1, visible=False))
@@ -529,33 +547,33 @@ class StateMachineTest(unittest.TestCase):
         common_inputs(machine, 10.6, pose=(7.92, 2.70, 2.02))
         machine.add_passage_targets(passage(10.6, index=1, visible=True))
         update(machine, 10.6)
-        self.assertEqual(machine.goal, Goal(8.05, 2.5, 2.2))
+        self.assertEqual(machine.goal, Goal(8.05, 2.5, 1.6))
 
     def test_gate1_visible_cycles_require_distinct_stamps(self):
-        machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 2.2))
-        common_inputs(machine, 10.1, pose=(8.05, 2.5, 2.2))
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 1.6))
+        common_inputs(machine, 10.1, pose=(8.05, 2.5, 1.6))
         machine.add_passage_targets(passage(10.1, index=1, visible=True))
         update(machine, 10.1)
-        common_inputs(machine, 10.2, pose=(8.05, 2.5, 2.2))
+        common_inputs(machine, 10.2, pose=(8.05, 2.5, 1.6))
         machine.add_passage_targets(passage(10.1, index=1, visible=True))
         update(machine, 10.2)
         self.assertEqual(machine.passage_visible_count, 1)
         self.assertNotEqual(machine.goal, Goal(7.8, -2.5, 1.6))
 
-        common_inputs(machine, 10.3, pose=(8.05, 2.5, 2.2))
+        common_inputs(machine, 10.3, pose=(8.05, 2.5, 1.6))
         machine.add_passage_targets(passage(10.3, index=1, visible=True))
         update(machine, 10.3)
         self.assertEqual(machine.passage_visible_count, 2)
-        common_inputs(machine, 10.4, pose=(8.05, 2.5, 2.2))
+        common_inputs(machine, 10.4, pose=(8.05, 2.5, 1.6))
         machine.add_passage_targets(passage(10.4, index=1, visible=True))
         update(machine, 10.4)
         self.assertEqual(machine.passage_visible_count, 3)
         self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.6))
 
     def test_gate1_precise_alignment_stays_locked_after_leaving_observation_point(self):
-        machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 2.2))
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 1.6))
         for stamp in (10.1, 10.2, 10.3):
-            common_inputs(machine, stamp, pose=(8.05, 2.5, 2.2))
+            common_inputs(machine, stamp, pose=(8.05, 2.5, 1.6))
             machine.add_passage_targets(passage(stamp, index=1, visible=True))
             update(machine, stamp)
         self.assertTrue(machine.gate1_alignment_locked)
@@ -572,21 +590,21 @@ class StateMachineTest(unittest.TestCase):
             self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.6))
 
     def test_gate1_locked_alignment_recovers_to_precise_goal_after_loss(self):
-        machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 2.2))
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 1.6))
         for stamp in (10.1, 10.2, 10.3):
-            common_inputs(machine, stamp, pose=(8.05, 2.5, 2.2))
+            common_inputs(machine, stamp, pose=(8.05, 2.5, 1.6))
             machine.add_passage_targets(passage(stamp, index=1, visible=True))
             update(machine, stamp)
         self.assertTrue(machine.gate1_alignment_locked)
 
-        common_inputs(machine, 10.4, pose=(8.05, 2.5, 2.2))
+        common_inputs(machine, 10.4, pose=(8.05, 2.5, 1.6))
         machine.add_passage_targets(passage(10.4, index=1, visible=False))
         update(machine, 10.4)
         self.assertEqual(machine.state, States.SAFE_HOLD)
         self.assertTrue(machine.gate1_alignment_locked)
 
         for stamp, pose in (
-            (10.5, (8.05, 2.5, 2.2)),
+            (10.5, (8.05, 2.5, 1.6)),
             (10.6, (7.95, 2.0, 1.7)),
             (10.7, (7.76, 1.5, 1.0)),
         ):
@@ -603,6 +621,7 @@ class StateMachineTest(unittest.TestCase):
     def test_gate1_align_height_does_not_change_gate2_or_ring(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(10.7, -1.5, 1.0))
         machine.current_passage_index = 2
+        machine.gate2_alignment_locked = True
         machine._transition(States.GATE_ALIGN, 10.0, "test gate 2 setup")
         machine.add_passage_targets(passage(10.1, index=2, visible=True))
         common_inputs(machine, 10.1, pose=(10.7, -1.5, 1.0))
@@ -617,6 +636,57 @@ class StateMachineTest(unittest.TestCase):
         update(ring, 10.1)
         self.assertEqual(ring.goal, Goal(8.0, -4.5, 1.2))
 
+    def test_gate2_untracked_advances_to_observation_point(self):
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(9.4, 1.5, 1.0))
+        machine.current_passage_index = 2
+        machine._transition(States.GATE_ALIGN, 10.0, "test gate 2 setup")
+        common_inputs(machine, 10.1, pose=(9.4, 1.5, 1.0))
+        machine.add_passage_targets(PassageBatch(
+            stamp=10.1, received=10.1, frame_id="map", targets=[]
+        ))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertEqual(machine.goal, Goal(10.48, 2.5, 2.28))
+
+    def test_gate2_observation_requires_stable_visibility_before_alignment(self):
+        observation = (10.48, 2.5, 2.28)
+        machine = focused_machine(
+            States.GATE_ALIGN, initial_pose=observation
+        )
+        machine.current_passage_index = 2
+        machine._transition(States.GATE_ALIGN, 10.0, "test gate 2 setup")
+
+        common_inputs(machine, 10.1, pose=observation)
+        machine.add_passage_targets(passage(10.1, index=2, visible=True))
+        update(machine, 10.1)
+        self.assertFalse(machine.gate2_alignment_locked)
+        self.assertEqual(machine.goal, Goal(*observation))
+
+        common_inputs(machine, 10.2, pose=observation)
+        machine.add_passage_targets(passage(10.2, index=2, visible=True))
+        update(machine, 10.2)
+        self.assertFalse(machine.gate2_alignment_locked)
+
+        common_inputs(machine, 10.3, pose=observation)
+        machine.add_passage_targets(passage(10.3, index=2, visible=True))
+        update(machine, 10.3)
+        self.assertTrue(machine.gate2_alignment_locked)
+        self.assertEqual(machine.goal, Goal(10.7, -1.5, 1.0))
+
+    def test_gate2_observation_holds_when_target_is_missing_at_point(self):
+        observation = (10.48, 2.5, 2.28)
+        machine = focused_machine(
+            States.GATE_ALIGN, initial_pose=observation
+        )
+        machine.current_passage_index = 2
+        machine._transition(States.GATE_ALIGN, 10.0, "test gate 2 setup")
+        common_inputs(machine, 10.1, pose=observation)
+        machine.add_passage_targets(PassageBatch(
+            stamp=10.1, received=10.1, frame_id="map", targets=[]
+        ))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+
     def test_gate1_lock_requires_full_xyz_and_stable_visibility(self):
         machine = focused_machine(
             States.GATE_ALIGN, initial_pose=(7.92, 2.70, 2.02)
@@ -626,7 +696,7 @@ class StateMachineTest(unittest.TestCase):
             machine.add_passage_targets(passage(stamp, index=1, visible=True))
             update(machine, stamp)
         self.assertFalse(machine.gate1_alignment_locked)
-        self.assertEqual(machine.goal, Goal(8.05, 2.5, 2.2))
+        self.assertEqual(machine.goal, Goal(8.05, 2.5, 1.6))
 
     def test_gate1_x_crossing_alone_cannot_release_observation(self):
         machine = focused_machine(
@@ -639,7 +709,7 @@ class StateMachineTest(unittest.TestCase):
         self.assertEqual(machine.state, States.GATE_ALIGN)
         self.assertEqual(machine.passage_visible_count, 3)
         self.assertFalse(machine.gate1_alignment_locked)
-        self.assertEqual(machine.goal, Goal(8.05, 2.5, 2.2))
+        self.assertEqual(machine.goal, Goal(8.05, 2.5, 1.6))
 
     def test_gate1_x_crossing_with_y_in_tolerance_still_checks_z(self):
         machine = focused_machine(
@@ -650,7 +720,7 @@ class StateMachineTest(unittest.TestCase):
         update(machine, 10.1)
         self.assertEqual(machine.state, States.GATE_ALIGN)
         self.assertFalse(machine.gate1_alignment_locked)
-        self.assertEqual(machine.goal, Goal(8.05, 2.5, 2.2))
+        self.assertEqual(machine.goal, Goal(8.05, 2.5, 1.6))
 
     def test_gate1_invisible_target_cannot_use_observation_approach(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(6.5, 0.0, 1.2))
@@ -658,7 +728,7 @@ class StateMachineTest(unittest.TestCase):
         machine.add_passage_targets(passage(10.1, index=1, visible=False))
         update(machine, 10.1)
         self.assertEqual(machine.state, States.SAFE_HOLD)
-        self.assertNotEqual(machine.goal, Goal(8.05, 2.5, 2.2))
+        self.assertNotEqual(machine.goal, Goal(8.05, 2.5, 1.6))
 
     def test_gate1_observation_requires_fresh_passage_stream(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(6.5, 0.0, 1.2))
@@ -668,7 +738,7 @@ class StateMachineTest(unittest.TestCase):
         ))
         update(machine, 10.1)
         self.assertEqual(machine.state, States.SAFE_HOLD)
-        self.assertNotEqual(machine.goal, Goal(8.05, 2.5, 2.2))
+        self.assertNotEqual(machine.goal, Goal(8.05, 2.5, 1.6))
 
     def test_gate_cross_stops_on_target_timeout(self):
         machine = focused_machine(States.GATE_CROSS)
