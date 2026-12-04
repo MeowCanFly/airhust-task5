@@ -20,7 +20,8 @@
 SAFE_HOLD。获得新鲜 visible=true 后才允许进入精确对齐和穿越。
 首门观测点到位必须同时满足 XY 与 Z 容差。精确对齐和 SAFE_HOLD 恢复使用
 `gate1_visible_cycles` 个不同时间戳的连续可见观测，默认 3 帧；不得用单帧可见或重复时间戳
-触发恢复，也不得让 visible=false 后的历史位姿继续穿越。
+触发恢复，也不得让 visible=false 后的历史位姿继续穿越。首门 GATE_ALIGN 目标高度使用
+`gate1_align_z` 私参，默认 1.60 m；GATE_CROSS 仍使用视觉通道中心，第二道门和方环不受影响。
 
 纯逻辑回归：`python3 src/mission_control/test/test_state_machine.py`。
 构建后回归：`catkin_make run_tests_mission_control && catkin_test_results`。

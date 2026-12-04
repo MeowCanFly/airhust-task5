@@ -109,7 +109,9 @@ def focused_machine(state, passage_mode="gate", qr_category="doubao", initial_po
         pose = (0.0, 0.0, 0.0)
     elif state in (States.PAD_SEARCH, States.PAD_APPROACH):
         pose = (15.0, 2.0, 1.2)
-    elif state in (States.GATE_ALIGN, States.GATE_CROSS):
+    elif state == States.GATE_ALIGN:
+        pose = (7.8, -2.5, 1.6)
+    elif state == States.GATE_CROSS:
         pose = (7.8, -2.5, 1.0)
     elif state in (States.RING_ALIGN, States.RING_CROSS):
         pose = (8.0, -4.5, 1.2)
@@ -189,7 +191,7 @@ class StateMachineTest(unittest.TestCase):
 
         for _ in range(3):
             now += 0.1
-            common_inputs(machine, now, pose=(7.8, -2.5, 1.0))
+            common_inputs(machine, now, pose=(7.8, -2.5, 1.6))
             machine.add_passage_targets(passage(now, index=1))
             update(machine, now)
         self.assertEqual(machine.state, States.GATE_CROSS)
@@ -390,7 +392,7 @@ class StateMachineTest(unittest.TestCase):
         machine.add_passage_targets(passage(10.6, index=1, visible=True))
         update(machine, 10.6)
         self.assertEqual(machine.state, States.GATE_ALIGN)
-        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.0))
+        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.6))
 
     def test_gate1_first_visible_does_not_finish_observation_early(self):
         machine = focused_machine(
@@ -431,7 +433,7 @@ class StateMachineTest(unittest.TestCase):
         machine.add_passage_targets(passage(10.1, index=1, visible=True))
         update(machine, 10.2)
         self.assertEqual(machine.passage_visible_count, 1)
-        self.assertNotEqual(machine.goal, Goal(7.8, -2.5, 1.0))
+        self.assertNotEqual(machine.goal, Goal(7.8, -2.5, 1.6))
 
         common_inputs(machine, 10.3, pose=(8.05, 2.5, 2.2))
         machine.add_passage_targets(passage(10.3, index=1, visible=True))
@@ -441,7 +443,7 @@ class StateMachineTest(unittest.TestCase):
         machine.add_passage_targets(passage(10.4, index=1, visible=True))
         update(machine, 10.4)
         self.assertEqual(machine.passage_visible_count, 3)
-        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.0))
+        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.6))
 
     def test_gate1_precise_alignment_stays_locked_after_leaving_observation_point(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 2.2))
@@ -450,7 +452,7 @@ class StateMachineTest(unittest.TestCase):
             machine.add_passage_targets(passage(stamp, index=1, visible=True))
             update(machine, stamp)
         self.assertTrue(machine.gate1_alignment_locked)
-        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.0))
+        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.6))
 
         for stamp, pose in (
             (10.4, (7.95, 2.0, 1.7)),
@@ -460,7 +462,7 @@ class StateMachineTest(unittest.TestCase):
             machine.add_passage_targets(passage(stamp, index=1, visible=True))
             update(machine, stamp)
             self.assertEqual(machine.state, States.GATE_ALIGN)
-            self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.0))
+            self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.6))
 
     def test_gate1_locked_alignment_recovers_to_precise_goal_after_loss(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 2.2))
@@ -489,7 +491,24 @@ class StateMachineTest(unittest.TestCase):
         common_inputs(machine, 10.8, pose=(7.76, 1.5, 1.0))
         machine.add_passage_targets(passage(10.8, index=1, visible=True))
         update(machine, 10.8)
-        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.0))
+        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.6))
+
+    def test_gate1_align_height_does_not_change_gate2_or_ring(self):
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(10.7, -1.5, 1.0))
+        machine.current_passage_index = 2
+        machine._transition(States.GATE_ALIGN, 10.0, "test gate 2 setup")
+        machine.add_passage_targets(passage(10.1, index=2, visible=True))
+        common_inputs(machine, 10.1, pose=(10.7, -1.5, 1.0))
+        update(machine, 10.1)
+        self.assertEqual(machine.goal, Goal(10.7, -1.5, 1.0))
+
+        ring = focused_machine(
+            States.RING_ALIGN, passage_mode="ring", initial_pose=(8.0, -4.5, 1.2)
+        )
+        ring.add_passage_targets(passage(10.1, kind="ring", visible=True))
+        common_inputs(ring, 10.1, pose=(8.0, -4.5, 1.2))
+        update(ring, 10.1)
+        self.assertEqual(ring.goal, Goal(8.0, -4.5, 1.2))
 
     def test_gate1_lock_requires_full_xyz_and_stable_visibility(self):
         machine = focused_machine(

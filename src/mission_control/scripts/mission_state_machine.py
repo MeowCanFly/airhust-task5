@@ -101,6 +101,7 @@ class MissionConfig:
     gate1_observe_x: float = 8.05
     gate1_observe_y: float = 2.5
     gate1_observe_z: float = 2.2
+    gate1_align_z: float = 1.6
     gate1_visible_cycles: int = 3
     pad_search_dwell: float = 1.0
     land_ground_z: float = 0.15
@@ -571,10 +572,14 @@ class MissionStateMachine(object):
             if not self.gate1_alignment_locked:
                 self.gate1_alignment_locked = True
                 self.logs.append(("info", "Gate 1 precise alignment locked"))
+        align_z = target.z
+        if (self.config.passage_mode == "gate"
+                and self.current_passage_index == 1):
+            align_z = self.config.gate1_align_z
         goal = Goal(
             target.x - self.config.passage_align_distance,
             target.y,
-            target.z,
+            align_z,
         )
         self._set_goal(goal)
         if self._at_goal():

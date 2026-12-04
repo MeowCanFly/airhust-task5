@@ -23,6 +23,13 @@ PassageTarget 常量、禁用接口和三个脚本的 catkin 安装清单。
 src/mission_control/test/test_state_machine.py` 共 33/33 通过，`py_compile`、
 launch XML 与 `git diff --check` 通过。本轮未执行 `catkin_make`、ROS mock 或实时仿真。
 
+2026-12-04 首门对齐高度对照：新增 `gate1_align_z=1.60 m`，依据 #11 视觉组 `0673a47`
+架次的定点重采结果（保持实测航向时 1.60 m 为 12/12 可观测）。该参数只改首门
+`GATE_ALIGN` 目标 z；首门观测点、`GATE_CROSS` 穿越高度、第二道门和方环不变。新增 1 项
+门 2/环不受影响的回归，输入 = mock 单测数据，seed 不适用。本地 `python3
+src/mission_control/test/test_state_machine.py` 共 34/34 通过。尚未执行 1.60 m 参数的
+seed 42 整机实飞，穿越高度和安全间距仍需 VM 验证，不能记为通过。
+
 当前 Windows 环境没有 ROS/Gazebo，Agent 未执行 rostest 或完整仿真。
 2026-12-02 用户在 Linux VM 执行 `catkin_make run_tests_mission_control` 和
 `catkin_test_results`：24 tests，0 errors，0 failures，0 skipped。
