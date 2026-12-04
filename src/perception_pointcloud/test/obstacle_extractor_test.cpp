@@ -162,6 +162,78 @@ TEST(ObstacleExtractor, ExtractsCloseRangeCylinderBelowPreviousCutoff)
   EXPECT_EQ(1u, stats.accepted_obstacles);
 }
 
+TEST(ObstacleExtractor, ExtractsNearFieldSingleRingArc)
+{
+  ExtractorParams params;
+  params.roi_x_min = 0.10;
+  params.roi_x_max = 0.50;
+  params.roi_y_min = -0.20;
+  params.roi_y_max = 0.20;
+  params.min_height = 0.05;
+  params.denoise_enabled = false;
+  params.voxel_leaf_size = 0.01;
+
+  Cloud cloud;
+  for (int index = 0; index < 25; ++index)
+  {
+    const double angle = -0.55 + 1.10 * index / 24.0;
+    pcl::PointXYZI point;
+    point.x = 0.30 + 0.10 * std::cos(angle);
+    point.y = 0.10 * std::sin(angle);
+    point.z = 0.20;
+    point.intensity = 50.0;
+    cloud.push_back(point);
+  }
+
+  ObstacleExtractor extractor(params);
+  std::vector<Cylinder> obstacles;
+  std::string error;
+  ExtractionStats stats;
+  ASSERT_TRUE(extractor.extract(cloud, Eigen::Affine3f::Identity(), obstacles,
+                                error, &stats)) << error;
+  EXPECT_EQ(cloud.size(), stats.range_points);
+  EXPECT_EQ(cloud.size(), stats.roi_points);
+  EXPECT_GT(stats.voxel_points, 0u);
+  EXPECT_GT(stats.denoised_points, 0u);
+  EXPECT_GT(stats.clusters, 0u);
+  EXPECT_EQ(1u, obstacles.size());
+  EXPECT_NEAR(0.30, obstacles[0].x, 0.01);
+  EXPECT_NEAR(0.0, obstacles[0].y, 0.01);
+  EXPECT_NEAR(0.10, obstacles[0].radius, 0.01);
+  EXPECT_EQ(1u, stats.near_field_obstacles);
+}
+
+TEST(ObstacleExtractor, DoesNotApplyNearFieldArcToDistantCluster)
+{
+  ExtractorParams params;
+  params.roi_x_min = 1.90;
+  params.roi_x_max = 2.30;
+  params.roi_y_min = -0.20;
+  params.roi_y_max = 0.20;
+  params.min_height = 0.05;
+
+  Cloud cloud;
+  for (int index = 0; index < 25; ++index)
+  {
+    const double angle = -0.55 + 1.10 * index / 24.0;
+    pcl::PointXYZI point;
+    point.x = 2.10 + 0.10 * std::cos(angle);
+    point.y = 0.10 * std::sin(angle);
+    point.z = 0.20;
+    point.intensity = 50.0;
+    cloud.push_back(point);
+  }
+
+  ObstacleExtractor extractor(params);
+  std::vector<Cylinder> obstacles;
+  std::string error;
+  ExtractionStats stats;
+  EXPECT_TRUE(extractor.extract(cloud, Eigen::Affine3f::Identity(), obstacles,
+                                error, &stats)) << error;
+  EXPECT_TRUE(obstacles.empty());
+  EXPECT_EQ(0u, stats.near_field_obstacles);
+}
+
 TEST(ObstacleExtractor, FitsOneSidedCylinderArc)
 {
   Cloud cloud;

@@ -40,4 +40,8 @@ min_radius: 0.04
 max_radius: 0.25
 max_cluster_diameter: 0.70
 max_radial_error: 0.05
+# At contact distance a pillar can collapse into one horizontal Livox ring.
+# Permit a bounded partial-arc fallback only for clusters near the sensor.
+near_field_radius: 0.80
+near_min_xy_span: 0.05
 max_input_points: 250000
