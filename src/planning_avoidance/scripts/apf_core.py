@@ -90,6 +90,7 @@ class ApfParams(object):
                  tan_align=0.15,
                  z_margin=0.15,
                  reach_tol=0.25,
+                 reach_tol_z=0.10,
                  min_surface=0.05,
                  stuck_time=3.0,
                  stuck_eps=0.15,
@@ -116,7 +117,12 @@ class ApfParams(object):
         self.tan_band = float(tan_band)    # 切向力生效的表面距离 m
         self.tan_align = float(tan_align)  # 只对"在前进方向上"的障碍加切向力
         self.z_margin = float(z_margin)    # z 重叠判定的余量 m
-        self.reach_tol = float(reach_tol)  # 到点判定容差 m
+        self.reach_tol = float(reach_tol)  # 水平到点判定容差 m
+        # 高度到点容差，独立于水平 reach_tol。到点须"水平≤reach_tol 且 |ez|≤reach_tol_z"。
+        # 防三维到点判据在水平已到位时截断 z 收敛：#11 首门对齐水平误差 0.054 m、
+        # z 误差 0.215 m 时三维 dist=0.222<0.25 即判到点停 vz，而集成状态机要 z≤0.15
+        # 才进 GATE_CROSS，两侧互锁致机体不动。默认 0.10 紧于集成高度容差留裕度。
+        self.reach_tol_z = float(reach_tol_z)
         self.min_surface = float(min_surface)  # 表面距离下限，防除零
         self.stuck_time = float(stuck_time)    # 卡死判定的时间窗口 s
         self.stuck_eps = float(stuck_eps)      # 窗口内最小前进量 m
@@ -150,6 +156,7 @@ class ApfParams(object):
             "k_tan": self.k_tan, "tan_band": self.tan_band,
             "tan_align": self.tan_align,
             "z_margin": self.z_margin, "reach_tol": self.reach_tol,
+            "reach_tol_z": self.reach_tol_z,
             "min_surface": self.min_surface,
             "stuck_time": self.stuck_time, "stuck_eps": self.stuck_eps,
             "escape_time": self.escape_time, "escape_gain": self.escape_gain,
@@ -283,7 +290,7 @@ class ApfController(object):
         ez = goal[2] - pos[2]
         dist = math.sqrt(ex * ex + ey * ey + ez * ez)
 
-        if dist <= p.reach_tol:
+        if math.hypot(ex, ey) <= p.reach_tol and abs(ez) <= p.reach_tol_z:
             self.reset()
             return Command(reached=True, distance=dist)
 

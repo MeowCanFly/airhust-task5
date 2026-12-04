@@ -348,6 +348,41 @@ class TestGateCrossWallReachability(unittest.TestCase):
         self.assertGreater(mw, 0.3, "越门过程仍与墙保持安全间距")
 
 
+class TestReachTolZ(unittest.TestCase):
+    """#11 首门对齐到点口径互锁：水平已到位（误差 0.054 m）但 z 误差 0.215 m 时，
+    原三维 reach_tol=0.25 判 dist=0.222<0.25 即到点停 vz，集成状态机要 z≤0.15
+    才进 GATE_CROSS，两侧互锁机体不动。到点判据拆水平/高度分量后 z 继续收敛。
+    """
+    GOAL = (7.86, 1.50, 1.60)
+    START = (7.914, 1.50, 1.385)   # 水平误差 0.054，z 误差 0.215
+
+    def test_loose_z_reproduces_truncation(self):
+        # reach_tol_z 放宽到 0.25（近似原三维判据）：水平到位即判到点、z 被截断
+        cmd = ApfController(ApfParams(reach_tol_z=0.25)).step(
+            self.START, self.GOAL, [], 0.033)
+        self.assertTrue(cmd.reached, "宽高度容差应复现到点截断")
+        self.assertEqual(cmd.vz, 0.0, "截断后 z 速度归零、不再收敛")
+
+    def test_fix_continues_z_convergence(self):
+        # 默认 reach_tol_z=0.10：z 误差 0.215 未到点，继续输出 vz 收敛
+        cmd = ApfController().step(self.START, self.GOAL, [], 0.033)
+        self.assertFalse(cmd.reached, "z 误差 0.215>0.10 不应判到点")
+        self.assertGreater(cmd.vz, 0.0, "应继续向上收敛 z")
+
+    def test_fix_reached_after_z_converges(self):
+        # 闭环：z 收敛到 ≤0.10 后才判到点
+        ok, _t, _mp, _mw = simulate(ApfController(), self.START, self.GOAL, [],
+                                    dt=0.05, max_time=20.0)
+        self.assertTrue(ok, "修复后应闭环收敛到点")
+
+    def test_horizontal_tol_unchanged(self):
+        # 水平容差仍 0.25：水平误差 0.24、z 已到位 → 到点；0.26 → 未到点
+        cmd = ApfController().step((7.86 + 0.24, 1.50, 1.60), self.GOAL, [], 0.033)
+        self.assertTrue(cmd.reached, "水平 0.24≤0.25 且 z 到位应判到点")
+        cmd2 = ApfController().step((7.86 + 0.26, 1.50, 1.60), self.GOAL, [], 0.033)
+        self.assertFalse(cmd2.reached, "水平 0.26>0.25 不应判到点")
+
+
 class TestBounds(unittest.TestCase):
 
     def test_push_inward_near_edge(self):

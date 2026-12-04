@@ -44,6 +44,7 @@
     <arg name="k_tan" default="0.6"/>
     <arg name="wall_slide_gain" default="1.2"/>
     <arg name="reach_tol" default="0.25"/>
+    <arg name="reach_tol_z" default="0.10"/>
     <arg name="stuck_time" default="3.0"/>
     <arg name="escape_time" default="1.5"/>
 
@@ -82,6 +83,7 @@
         <param name="k_tan" value="$(arg k_tan)"/>
         <param name="wall_slide_gain" value="$(arg wall_slide_gain)"/>
         <param name="reach_tol" value="$(arg reach_tol)"/>
+        <param name="reach_tol_z" value="$(arg reach_tol_z)"/>
         <param name="stuck_time" value="$(arg stuck_time)"/>
         <param name="escape_time" value="$(arg escape_time)"/>
     </node>

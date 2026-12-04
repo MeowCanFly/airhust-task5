@@ -79,6 +79,10 @@ mavros 1.20.1 setpoint_raw.cpp）；节点**不做预转换**，否则双重转�
 6. **卡死逃逸**：`stuck_time` 窗口内无实质前进且仍在障碍影响范围 → 翻转退化
    切向方向、切向增益 ×`escape_gain`、斥力 ×`escape_rep_scale`，持续 `escape_time`。
 7. **速度**：水平合速度限幅 `v_max`（低速状态用 `speed_limit` 覆盖），z 单独限幅。
+8. **到点判据（#11 互锁修复）**：水平误差 ≤`reach_tol`（0.25）**且** |z 误差| ≤`reach_tol_z`
+   （0.10）才判到点悬停。原三维 `dist≤reach_tol` 在水平已到位（0.054 m）但 z 误差
+   0.215 m 时即判到点停 vz，与集成状态机 z≤0.15 才进 GATE_CROSS 互锁致机体不动；
+   拆分后 z 继续收敛到 ≤0.10（紧于集成 0.15 留裕度）。
 
 ## 静态墙体与场地边界默认值（契约 §6 由本包参数负责）
 
@@ -104,7 +108,7 @@ scripts/mock_inputs.py     开发 mock（normal/empty/invalid/stop 四类语义�
 scripts/selfcheck.py       集成自检（真实 ROS 传输，逐项 PASS/FAIL，#11 首轮联调）
 launch/avoidance.launch    单独启动，全部参数暴露为 arg
 launch/selfcheck.launch    一键自检（avoidance_node + selfcheck，仅需 roscore）
-tests/test_apf_core.py     37 项核心单测
+tests/test_apf_core.py     41 项核心单测
 tests/test_avoidance_node.py  47 项节点契约单测（ROS 桩，无 roscore）
 tests/test_selfcheck.py    23 项自检单测（判定函数 + mock 消息 + 投递 wiring）
 tests/test_layout_regression.py  上游 100 布局 × 5 航线离线回归
@@ -189,7 +193,8 @@ bag 仅含原始 `/livox/lidar` 与位姿，**不含** `/pointcloud/obstacles`�
 | ~wall_slide_gain | 1.2 | 墙体滑动力 = 该值 × att_max |
 | ~rep_goal_decay | 2.0 | GNRON 斥力衰减指数（0 关闭）：柱按机体-目标距离、墙按目标-墙面距离，#11 目标近墙可达 |
 | ~z_margin | 0.15 | z 重叠余量 |
-| ~reach_tol | 0.25 | 到点容差 |
+| ~reach_tol | 0.25 | 水平到点容差 |
+| ~reach_tol_z | 0.10 | 高度到点容差（独立分量，#11 防三维到点截断 z 收敛互锁）|
 | ~stuck_time / ~stuck_eps | 3.0 / 0.15 | 卡死窗口 / 最小前进量 |
 | ~escape_time / ~escape_gain / ~escape_rep_scale | 1.5 / 2.5 / 0.5 | 逃逸 |
 | ~bounds_gain / ~bounds_max | 1.0 / 0.8 | 边界回复力 |
@@ -199,9 +204,10 @@ bag 仅含原始 `/livox/lidar` 与位姿，**不含** `/pointcloud/obstacles`�
 
 本机（Windows，无 ROS）已跑通：
 
-- `test_apf_core.py`：**37 项通过**（引力/斥力/限幅/z 判定/切向/逃逸/墙/边界/20 组随机柱列，
+- `test_apf_core.py`：**41 项通过**（引力/斥力/限幅/z 判定/切向/逃逸/墙/边界/20 组随机柱列，
   及 #11 GNRON 目标近墙可达性：首门对齐经典力平衡陷阱复现、修复后单步收敛与闭环到位、远目标斥力不变；
-  首门穿越开口边缘伪平衡复现、修复后越门碰撞盒净空开口 y[1.1,2.0]、闭环到门外目标）。
+  首门穿越开口边缘伪平衡复现、修复后越门碰撞盒净空开口 y[1.1,2.0]、闭环到门外目标；
+  及 #11 到点口径互锁：宽高度容差复现 z 截断、修复后 z 继续收敛与闭环到位、水平容差不变）。
 - `test_avoidance_node.py`：**47 项通过**（valid 语义、四类输入、超时、锁存目标、
   低速、状态保持、type_mask、ENU 直发、边界夹取、**从不创建服务代理**，
   #13 精确阶段偏航冻结/近目标冻结/悬停锚定抗漂移，
