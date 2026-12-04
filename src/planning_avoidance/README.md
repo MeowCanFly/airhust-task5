@@ -3,6 +3,9 @@
 方向：避障。负责人 @March621。对应 `docs/task-breakdown.md` 任务 **A1**。
 本包是 `/mavros/setpoint_raw/local` 的**唯一发布者**（契约 §2）。
 
+最终验收、风险边界和答辩素材见
+[`docs/FINAL_REPORT.md`](docs/FINAL_REPORT.md)（Markdown 归档）。
+
 ## 责任边界（契约 §6 / §7）
 
 负责：APF、场地边界与静态墙体（本包参数）、速度限制、安全悬停、唯一 setpoint 流。
