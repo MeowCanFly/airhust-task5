@@ -46,7 +46,9 @@ source devel/setup.bash --extend
 # 只跑地图仿真，headless 模式已验证
 roslaunch airhust_complete_mission mission.launch gui:=false interactive:=false
 
-# 跑完整任务（地图 + 各功能节点，节点在 bringup.launch 中接入）
+# 跑完整任务（地图 + 各功能节点）
+# 省略 seed 时每次自动选择新布局；显式传 seed 时布局可复现
+roslaunch mission_control bringup.launch gui:=false
 roslaunch mission_control bringup.launch seed:=42 gui:=false
 ```
 

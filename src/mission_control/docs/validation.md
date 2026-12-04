@@ -2,6 +2,36 @@
 
 ## 自动测试
 
+2026-12-05 评审就绪审计，本地 Windows Python 3.14.7 执行纯逻辑检查：
+
+```bash
+python src/mission_control/test/test_state_machine.py
+python src/mission_control/test/test_evaluation_contract.py
+python -m py_compile src/mission_control/scripts/*.py src/mission_control/test/*.py
+```
+
+结果：状态机与接口边界 44/44 通过，新增验收契约 6/6 通过，合计 50/50。
+覆盖候选区外同名图片在 PAD_APPROACH 中不得改写目标或触发降落，以及 bringup 一次接入、
+seed 透传、运行依赖声明、Livox `always_on` 和首选 ONNX 文件存在性。Python 编译与
+launch/SDF XML 解析通过。
+
+同日再把该工作区复制到 Linux VM 的独立临时目录，按标准 Noetic/PX4 环境执行：
+
+```bash
+catkin_make -j2
+source devel/setup.bash --extend
+catkin_make run_tests_mission_control -j2
+catkin_test_results
+roslaunch --nodes mission_control bringup.launch seed:=42 gui:=false interactive:=false
+```
+
+结果：全工作区 `catkin_make` 通过；mission_control 为 50 tests、0 errors、0 failures、
+0 skipped；`roslaunch --nodes` 成功解析并列出 PX4/SITL、Gazebo spawn、MAVROS、
+`mission_spawner`、视觉、点云、避障和任务状态机各一个入口。该轮没有启动 Gazebo，
+因此不构成完整任务 ROS mock 或实时仿真通过。随后在确认没有 `gzserver` 运行的前提下执行
+`catkin_make run_tests -j2 && catkin_test_results`，全工作区汇总为 250 tests、
+0 errors、0 failures、0 skipped；其中包含点云 C++ gtest、视觉/点云 rostest 和避障回归。
+
 2026-12-01，在当前工作树使用 Python 3.8.16 执行：
 
 ```bash
@@ -53,6 +83,21 @@ arg，导致 `44502fe` 的默认条件 seed 42 复飞未能复现限速架次。
 1.60 m 时首门于 42.052 s 完成越线并自动前往第二门观测区。Linux VM
 `catkin_make -j2` 通过，`mission_control` 共 41/41 测试通过，GitHub CI 通过。第二门
 只短暂得到 `visible=true`，仍不能记为整机通过。
+
+2026-12-05 三门道几何搜索：视觉组在 `cb197bd` 对 seed 7 的默认首门观测点复测，
+274 个 `GATE_ALIGN` 发布周期中真值投影门心可见 0 次，最多仅 3/8 角点擦边。该结果
+表明固定中心门道无法覆盖随机门道。`mission_control` 现按任务书固定的 1 m 门道间距，
+在当前候选门前方安全 x 位置依次搜索 `y=1.50/2.50/3.50 m`；每个点保留 6 s 原地
+偏航观测，三点均无目标才 `SAFE_HOLD`。搜索只用几何参数和公开状态，不读取
+`/gazebo/model_states`、`/mission/qr_text` 或视觉真值。纯逻辑回归已覆盖移动顺序、
+侧门道发现后锁存和三点耗尽；真实效果仍须在 seed 7、2026、42 顺序复飞确认。
+
+2026-12-05 柱区净空航线：针对 Livox 在近柱顶视角下可能连续数秒无回波的问题，
+在仍要求障碍输入持续有效和保留 APF 的前提下，将柱区入口拆为两段：先从悬停高度
+1.2 m 在 `x=0.5 m` 爬升到 2.0 m，再直行到 `x=6.5 m`。任务书柱高 1.5 m；按状态机
+0.10 m 高度容差计算，最坏仍有约 0.35 m 中心净空。该改变没有改变
+`ObstacleArray`、`valid` 或 setpoint 接口，也没有把“飞越柱顶”当作感知成功。
+仍需整机确认爬升阶段不与柱区前缘发生接触，并确认门环观测从 2.0 m 下降的轨迹。
 
 当前 Windows 环境没有 ROS/Gazebo，Agent 未执行 rostest 或完整仿真。
 2026-12-02 用户在 Linux VM 执行 `catkin_make run_tests_mission_control` 和
@@ -117,11 +162,12 @@ bringup 已将 `fcu_action_timeout` 调到 12 秒、`service_max_failures` 调�
 但这不等于完整主线通过。Livox 无输入属于独立阻塞，复测前必须确认真实 `/livox/lidar`
 持续出帧。
 
-后续 Livox 复测使用仓库外 `~/livox_debug_models/livox_mid360` 覆盖，为 `laser_livox`
+后续 Livox 复测先使用仓库外 `~/livox_debug_models/livox_mid360` 覆盖，为 `laser_livox`
 ray 传感器补充 `<always_on>true</always_on>`。实测 `/livox/lidar` 约 9.9 Hz，点云节点
-持续输出障碍物数量，说明输入链路已恢复。
+持续输出障碍物数量，说明输入链路已恢复；相同 override 已收入
+`src/airhust_complete_mission/models/livox_mid360`，由 `mission.launch` 优先加载。
 
-当前 seed 42 的首个主线阻断为视觉门检测：进入 GATE_ALIGN 后
+该轮 seed 42 的首个主线阻断为视觉门检测：进入 GATE_ALIGN 后
 `/vision/passage_targets` 持续为空，状态机报告 `Current passage gate/1 is not tracked`，
 随后 SAFE_HOLD/ABORT。CameraInfo 和 MAVROS 位姿均存在，`passage_enabled=true`，需由视觉
 方向结合实际 1.2 m 高度、图像与位姿时间差继续定位。不得用历史门位姿绕过该阻断。
@@ -228,26 +274,35 @@ rosparam set /mock_mission_input/invalid_input obstacles
 setpoint feedback 为 20 Hz，位姿/FCU 状态为 20 Hz，
 障碍为 10 Hz，识别与门环为 5 Hz。mock 不连接 Gazebo，不读取任何任务真值。
 
-## 三 seed 集成验收（待测）
+## 三 seed 集成验收（1/3）
 
-在标准 Linux VM 构建后依次执行，每个 seed 使用单独终端和独立日志：
+在标准 Linux VM 构建后逐个执行。每个 seed 使用新的进程和独立日志；看到 `DONE` 或终止后，
+先按 `Ctrl-C` 关闭当前 Gazebo/PX4，再启动下一个 seed，不能并行运行：
 
 ```bash
-roslaunch mission_control bringup.launch seed:=42 gui:=false 2>&1 | tee /tmp/mission_seed42.log
-roslaunch mission_control bringup.launch seed:=7 gui:=false 2>&1 | tee /tmp/mission_seed7.log
-roslaunch mission_control bringup.launch seed:=2026 gui:=false 2>&1 | tee /tmp/mission_seed2026.log
+mkdir -p ~/airhust_data/integration
+roslaunch mission_control bringup.launch seed:=42 gui:=false \
+  2>&1 | tee ~/airhust_data/integration/seed42.log
+# 确认本次进程完全退出后：
+roslaunch mission_control bringup.launch seed:=7 gui:=false \
+  2>&1 | tee ~/airhust_data/integration/seed7.log
+# 确认本次进程完全退出后：
+roslaunch mission_control bringup.launch seed:=2026 gui:=false \
+  2>&1 | tee ~/airhust_data/integration/seed2026.log
 ```
 
 ```bash
-grep -E 'LAYOUT seed=| -> |SAFE_HOLD|MISSION ABORT' /tmp/mission_seed42.log
+grep -E 'LAYOUT seed=| -> |SAFE_HOLD|MISSION ABORT' \
+  ~/airhust_data/integration/seed42.log
+readlink -f ~/.ros/log/latest
 ```
 
 | seed | LAYOUT 原文 | 状态迁移日志 | 任务完成 | 异常注入结果 |
 | --- | --- | --- | --- | --- |
-| 42 | 待测 | 待测 | 待测 | 待测 |
+| 42 | 已记录，见 `4e5bef1` 日志/证据包 | `INIT` 至 `DONE` 完整通过 | PASS，75.752 s | 独立 ROS mock 已记录；未混入 live seed |
 | 7 | 待测 | 待测 | 待测 | 待测 |
 | 2026 | 待测 | 待测 | 待测 | 待测 |
 
 完整验收要求每次从 INIT 到 DONE，并记录实际 LAYOUT、全部状态迁移、碰撞/中止原因和
-异常注入结果。当前实时点云、视觉、避障和状态机已接入，但 seed 42 尚未完成，
-不应把任何 seed 标为完成。
+异常注入结果。当前实时点云、视觉、避障和状态机已接入，seed 42 已完成完整主线 PASS；
+seed 7 和 seed 2026 尚未执行，不能把三 seed 门禁标为完成。

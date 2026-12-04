@@ -37,10 +37,15 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
 
 - `INIT` 要求 FCU 已连接、map 位姿有效、setpoint 反馈连续至少 1 秒，再请求并确认 OFFBOARD。
 - 起飞/识别高度为 1.2 m；悬停计时只在位置误差处于容差内时累计。
+- 完成 3 秒悬停后，先在 `x=0.5 m` 爬升到 2.0 m 的柱区巡航高度，再穿越到
+  `x=6.5 m`。任务书柱高为 1.5 m，该高度为漏检和定位偏差保留约 0.45 m 的
+  最低机体净空；APF 与点云输入检查仍全程有效。两个高度均由 launch 参数覆盖。
 - 门使用固定 ID 1、2，只有当前门完成后才切换 ID。可选 `passage_mode:=ring`，环固定 ID 1。
 - 首门 `GATE_ALIGN` 在视觉流有效但尚未跟踪到门时，先前往首观测点
   `(8.05, 2.50, 1.60)`。第一门越线后，gate/2 尚未跟踪时先前往第二门观测点
-  `(10.48, 2.50, 2.28)`。两道门都必须完整 XYZ 到点，并取得新鲜
+  `(10.48, 2.50, 2.28)`。若一个观测点连续 6 秒没有目标，状态机按任务书固定的
+  1 m 门道间距依次搜索 `y=1.50`、`2.50`、`3.50 m`；搜索只使用几何航点，不读取
+  Gazebo 或视觉真值。三个门道均耗尽后进入 `SAFE_HOLD`。两道门都必须完整 XYZ 到点，并取得新鲜
   `visible=true` 的当前门目标，才允许继续精确对齐。这些点来自 #13 的定点验证，
   不读取 Gazebo 真值。两道门的 `GATE_ALIGN` 高度均为 1.60 m，`GATE_CROSS`
   使用视觉给出的通道中心高度。
@@ -59,11 +64,14 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
   越过门中心、横向和高度误差在既有容差内，同时障碍和 passage 输入仍新鲜有效，
   第一道门切到 gate/2，第二道门切到 `QR_INSPECT`。仅横移越过门平面还不能触发交接。
 - 门尚未锁定时，完整 XYZ 到达观测点后允许短暂 `visible=false` 原地等待，避障可执行
-  有界偏航扫描。页面位置不变化，连续无目标超过 `gate_observation_search_timeout`
-  后进入 `SAFE_HOLD`；未到观测点前失锁仍立即停止。
+  有界偏航扫描。每个航点连续无目标超过 `gate_observation_search_timeout` 后，
+  按固定门道几何移动到下一条横向搜索航点；三个航点都耗尽才进入 `SAFE_HOLD`。
+  未到当前搜索航点前失锁仍立即停止。
 - 门环不可见、输入超时或消息无效时撤下穿越目标并进入 `SAFE_HOLD`；恢复穿越必须使用新的有效可见目标。
 - QR 必须在二维码上方以不同图像时间戳连续出现 3 个有效周期；空数组会中断连续计数，但属于正常输入。
 - `PAD_SEARCH` 依次访问三个候选点，只有 `pad:<QR类别>` 能进入 `PAD_APPROACH`。
+- `PAD_SEARCH` 和 `PAD_APPROACH` 都要求候选标签落在三个已知图片点之一的
+  `pad_match_tolerance` 内。进入接近阶段后，区外同名误检不能改写目标或触发降落。
 - 进入 `LAND` 前，最新识别周期必须再次包含类别匹配且未超时的图片。
 - `SAFE_HOLD` 恢复后通常回到原状态。FCU 断连、位置跳变、连续服务失败或持续不可恢复输入进入 `ABORT`。
 - `ABORT` 在 FCU 仍连接且已解锁时请求降落，否则记录无法执行降落的原因。`DONE` 只在着陆高度持续稳定后进入。
@@ -84,13 +92,15 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
 | `service_retry_interval` / `service_max_failures` (1.0 s / 3，bringup 最大失败数为 10) | 限制服务重试频率，连续失败转入 ABORT；bringup 允许 PX4 完成 home/EKF 初始化 |
 | `position_xy_tolerance` / `position_z_tolerance` (0.25 / 0.15 m) | 起飞、悬停、对齐和接近共用的初始工程容差 |
 | `passage_align_distance` / `passage_cross_distance` (0.8 / 0.8 m) | 对齐距离落在视觉已采样的门前 0.5–1.0 m 区间；穿越距离待闭环调参 |
+| `obstacle_climb_x` / `obstacle_cross_height` (0.5 / 2.0 m) | 在进入柱区前完成高度转换；高于任务书 1.5 m 柱顶并按 0.10 m 高度容差保留约 0.35 m 最坏净空 |
 | `gate1_observe_x/y/z` (8.05 / 2.50 / 1.60 m) | seed 42 实飞验证的首门观测点；2.20 m 会让下降过程快速失锁 |
 | `gate2_observe_x/y/z` (10.48 / 2.50 / 2.28 m) | 首门越线后 gate/2 未入画时的接近点，来自门 2 隔离段验证 |
 | `gate1_align_z` (1.60 m) | #11 视觉组 0673a47 实飞低位失锁对照：保持实测航向时机高 1.60 m 为 12/12 可观测；只改首门 GATE_ALIGN 目标高度，穿越高度仍需实飞验证 |
 | `gate2_align_z` (1.60 m) | 第二门观测点降到 2.28 m 后先在 1.60 m 对齐；穿越段仍使用视觉目标 z=1.00 m |
 | `gate1_visible_cycles` (3) | 首门精确对齐与 SAFE_HOLD 恢复的连续可见帧数；仅计不同时间戳，避免短暂可见引起抖动 |
 | `gate2_visible_cycles` (3) | 第二门观测点到位后的连续可见帧数；只计不同时间戳 |
-| `gate_observation_search_timeout` (20.0 s) | 到观测点后允许原地偏航搜索的最长连续无目标时间 |
+| `gate_observation_search_timeout` (6.0 s) | 每个几何搜索航点允许原地偏航搜索的最长连续无目标时间 |
+| `gate_search_lane_offset` (1.0 m) | 中心门道到左/右门道观测点的横向偏移；按任务书三种门道间距配置 |
 | `avoidance_max_z` (2.3 m) | bringup 覆盖避障既有 `max_z`，使 2.2 m 观测高度可达；不改变门中心穿越目标高度 |
 | `low_speed_states` (GATE_CROSS,RING_CROSS) | bringup 透传给避障同名 launch arg；默认与避障包一致，不改变任何状态的限速。实飞对照可用 `low_speed_states:=GATE_ALIGN,GATE_CROSS,RING_CROSS` 把首门对齐段纳入 0.30 m/s 限速（#11 避障/视觉取证），属 launch 级试验参数，不改避障源码或阈值 |
 | `pad_search_dwell` (1.0 s) | 每个候选点至少等待若干个 5 Hz 识别周期 |
@@ -117,19 +127,28 @@ python3 src/mission_control/test/test_state_machine.py
 ```
 
 测试覆盖正常主线、空结果、输入停止、无效数据、QR 三周期、图片类别匹配、
-LAND 前时效复核、门环失锁、SAFE_HOLD 恢复、ABORT、服务失败、状态集合、
-两个 latch 发布口及禁止发布 setpoint 的静态边界。
+LAND 前时效复核、门环失锁、三门道几何搜索及耗尽、SAFE_HOLD 恢复、ABORT、服务失败、状态集合、
+两个 latch 发布口及禁止发布 setpoint 的静态边界。`test_evaluation_contract.py`
+另外检查 bringup 一次性接入、seed 透传、运行依赖声明、Livox `always_on` 和首选模型文件。
 
 ## 仿真接入
 
 ```bash
-roslaunch mission_control bringup.launch seed:=42 gui:=false
+roslaunch mission_control bringup.launch gui:=false          # 每次随机布局
+roslaunch mission_control bringup.launch seed:=42 gui:=false # 可复现
 # 依次单独运行 seed 7、2026；不要并行启动多个 Gazebo。
 ```
 
 `bringup.launch` 默认启动地图、视觉、点云、避障和任务状态机。点云通过包内
 `pointcloud.launch` 加载配置，避障通过 `avoidance.launch` 保持唯一 setpoint 发布链。
 完整飞行仍须在 VM 做实时验证，先运行 seed 42，通过后再扩展到其他 seed。
+
+干净克隆的验收终端还必须具备 Noetic、MAVROS、PX4 SITL/Gazebo、Livox 插件与
+`livox_ros_driver2` underlay，以及视觉 `requirements*.txt` 中的 Python 依赖。仓库已提交
+`pad-yolo26n.onnx` 和带 `<always_on>true</always_on>` 的 Livox 模型覆盖；
+`mission.launch` 将包内 `models` 放在 `GAZEBO_MODEL_PATH` 首位。Livox 插件仍从
+`$HOME/PX4-Autopilot/Tools/simulation/gazebo/sitl_gazebo/models/livox_mid360/mid360.csv`
+读取扫描表，这是标准 VM 的显式运行前置条件。
 
 实时 headless 验证前须确认 `/livox/lidar` 持续出帧。`airhust_complete_mission/models`
 已提供带 `<always_on>true</always_on>` 的 `livox_mid360` 模型覆盖，`mission.launch`
@@ -139,6 +158,22 @@ PX4 `mid360.csv` 环境，不能用 mock 数据替代实时验收。
 视觉已有结果表明接近门平面时可能失锁；在当前“不可见不得继续”的契约下，
 状态机会进入 `SAFE_HOLD`，持续失锁最终 `ABORT`。这是闭环联调的已知阻断风险，
 不得通过使用历史门位姿绕过。三 seed 记录见 `docs/validation.md`。
+
+每次验收都从新进程启动，并使用独立日志。正常结束后按 `Ctrl-C` 关闭本次
+`roslaunch`，确认 Gazebo/PX4 已退出后再启动下一个 seed：
+
+```bash
+mkdir -p ~/airhust_data/integration
+roslaunch mission_control bringup.launch seed:=42 gui:=false \
+  2>&1 | tee ~/airhust_data/integration/seed42.log
+readlink -f ~/.ros/log/latest
+grep -E 'LAYOUT seed=| -> |SAFE_HOLD|MISSION ABORT' \
+  ~/airhust_data/integration/seed42.log
+```
+
+seed 42 已记录为完整主线 PASS；seed 7 和 seed 2026 仍未验收，三 seed 门禁现在是 1/3。
+`seed` 默认值为 `-1`：生成器会从系统随机源选择并记录实际正整数种子；显式传非负
+`seed:=N` 才固定布局。评测证据必须记录日志中实际 `LAYOUT seed=...` 原文。
 
 当前契约没有规划健康或控制失败的专用反馈。本版只能通过 setpoint 反馈、FCU 模式/
 解锁状态和服务结果间接判断；若需要报告轨迹跟踪发散等内部失败，应另行发起接口评审。

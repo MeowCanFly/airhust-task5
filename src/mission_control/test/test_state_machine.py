@@ -281,10 +281,17 @@ class StateMachineTest(unittest.TestCase):
         common_inputs(machine, now, pose=(0.0, 0.0, 1.2))
         update(machine, now)
         self.assertEqual(machine.state, States.CROSS_OBSTACLES)
-        self.assertEqual(machine.goal, Goal(6.5, 0.0, 1.2))
+        self.assertEqual(machine.goal, Goal(0.5, 0.0, 2.0))
 
         now += 0.1
-        common_inputs(machine, now, pose=(6.5, 0.0, 1.2))
+        common_inputs(machine, now, pose=(0.5, 0.0, 2.0))
+        machine.add_obstacles(obstacles(now))
+        update(machine, now)
+        self.assertTrue(machine.obstacle_cruise_ready)
+        self.assertEqual(machine.goal, Goal(6.5, 0.0, 2.0))
+
+        now += 0.1
+        common_inputs(machine, now, pose=(6.5, 0.0, 2.0))
         machine.add_obstacles(obstacles(now))
         update(machine, now)
         self.assertEqual(machine.state, States.GATE_ALIGN)
@@ -461,6 +468,31 @@ class StateMachineTest(unittest.TestCase):
         self.assertIsNone(machine.pad_target)
         self.assertEqual(machine.goal, Goal(15.0, 2.0, 1.2))
 
+    def test_pad_approach_rejects_out_of_area_label_before_landing(self):
+        machine = focused_machine(States.PAD_APPROACH)
+        original = machine.pad_target
+        stamp = 10.1
+        machine.add_recognitions(RecognitionBatch(
+            stamp=stamp,
+            received=stamp,
+            frame_id="map",
+            items=[
+                RecognitionItem(
+                    label="pad:doubao",
+                    stamp=stamp,
+                    frame_id="map",
+                    confidence=0.9,
+                    x=13.0,
+                    y=0.0,
+                    z=0.0,
+                )
+            ],
+        ))
+        update(machine, stamp)
+        self.assertEqual(machine.state, States.PAD_APPROACH)
+        self.assertEqual(machine.pad_target, original)
+        self.assertNotEqual(machine.goal.x, 13.0)
+
     def test_pad_search_empty_results_continue_to_next_candidate(self):
         machine = focused_machine(States.PAD_SEARCH)
         common_inputs(machine, 10.1, pose=(15.0, 2.0, 1.2))
@@ -548,7 +580,7 @@ class StateMachineTest(unittest.TestCase):
         self.assertTrue(machine.gate1_alignment_locked)
         self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.6))
 
-    def test_gate1_observation_search_times_out(self):
+    def test_gate1_observation_search_cycles_through_three_lanes(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 1.6))
         common_inputs(machine, 10.1, pose=(8.05, 2.5, 1.6))
         machine.add_passage_targets(PassageBatch(
@@ -559,6 +591,38 @@ class StateMachineTest(unittest.TestCase):
 
         now = 10.1 + machine.config.gate_observation_search_timeout + 0.1
         common_inputs(machine, now, pose=(8.05, 2.5, 1.6))
+        machine.add_passage_targets(PassageBatch(
+            stamp=now, received=now, frame_id="map", targets=[]
+        ))
+        update(machine, now)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertEqual(machine.gate_search_index, 1)
+        self.assertEqual(machine.goal, Goal(8.05, 1.5, 1.6))
+
+        now += 0.1
+        common_inputs(machine, now, pose=(8.05, 1.5, 1.6))
+        machine.add_passage_targets(passage(now, index=1, visible=True))
+        update(machine, now)
+        for _ in range(2):
+            now += 0.1
+            common_inputs(machine, now, pose=(8.05, 1.5, 1.6))
+            machine.add_passage_targets(passage(now, index=1, visible=True))
+            update(machine, now)
+        self.assertTrue(machine.gate1_alignment_locked)
+        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.6))
+
+    def test_gate1_observation_search_exhausts_three_lanes(self):
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 3.5, 1.6))
+        machine.gate_search_index = 2
+        common_inputs(machine, 10.1, pose=(8.05, 3.5, 1.6))
+        machine.add_passage_targets(PassageBatch(
+            stamp=10.1, received=10.1, frame_id="map", targets=[]
+        ))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+
+        now = 10.1 + machine.config.gate_observation_search_timeout + 0.1
+        common_inputs(machine, now, pose=(8.05, 3.5, 1.6))
         machine.add_passage_targets(PassageBatch(
             stamp=now, received=now, frame_id="map", targets=[]
         ))
