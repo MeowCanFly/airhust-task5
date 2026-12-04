@@ -98,7 +98,8 @@ class ApfParams(object):
                  escape_rep_scale=0.5,
                  bounds_gain=1.0,
                  bounds_max=0.8,
-                 wall_slide_gain=1.2):
+                 wall_slide_gain=1.2,
+                 rep_goal_decay=2.0):
         # 引力
         self.k_att = float(k_att)          # 引力增益
         self.att_max = float(att_max)      # 引力幅值上限
@@ -129,6 +130,14 @@ class ApfParams(object):
         # 必须 > att_max：引力沿墙分量最大为 att_max，恒定滑动力才能保证
         # 一直滑到墙端，而不是停在"引力沿墙分量=滑动力"的伪平衡点。
         self.wall_slide_gain = float(wall_slide_gain)
+        # GNRON（目标近障碍不可达）修复：斥力随目标邻近度衰减。
+        # 柱子：因子 min(1,(dist_ag/rho0)^decay)，dist_ag 为机体到目标三维距离，
+        #   目标远柱时不衰减，保留经典避障间距。
+        # 墙体：因子 min(1,(d_goal_wall/rho0)^decay)，d_goal_wall 为目标到墙盒面距离，
+        #   目标贴近墙时强衰减该墙斥力，破除"目标在开口中心、机体被顶在开口边缘"
+        #   的横向伪平衡（#11 首门穿越 y 卡 ~1.9 m 撞门墙边缘、真值 x 停滞）。
+        # rep_goal_decay=0 关闭该衰减（退回纯经典 APF）。
+        self.rep_goal_decay = float(rep_goal_decay)
 
     def copy(self):
         return ApfParams(**self.as_dict())
@@ -147,6 +156,7 @@ class ApfParams(object):
             "escape_rep_scale": self.escape_rep_scale,
             "bounds_gain": self.bounds_gain, "bounds_max": self.bounds_max,
             "wall_slide_gain": self.wall_slide_gain,
+            "rep_goal_decay": self.rep_goal_decay,
         }
 
 
@@ -316,6 +326,8 @@ class ApfController(object):
         fx = 0.0
         fy = 0.0
         nearest = float("inf")
+        dist_ag = math.sqrt((goal[0] - pos[0]) ** 2 + (goal[1] - pos[1]) ** 2
+                            + (goal[2] - pos[2]) ** 2)
         tan_gain = p.escape_gain if self._escape_left > 0.0 else 1.0
         rep_scale = p.escape_rep_scale if self._escape_left > 0.0 else 1.0
         z = pos[2]
@@ -344,15 +356,17 @@ class ApfController(object):
                 ux, uy = 1.0, 0.0      # 正好在柱心：任选方向推开
             else:
                 ux, uy = dx / dc, dy / dc
-            contacts.append((d, ux, uy, None))
+            d_goal = max(0.0, math.hypot(goal[0] - ob.x, goal[1] - ob.y) - ob.radius)
+            contacts.append((d, ux, uy, None, d_goal))
 
         for wall in walls:
             if z > wall.zmax + p.z_margin or z < wall.zmin - p.z_margin:
                 continue
             d, ux, uy = _wall_distance(pos[0], pos[1], wall)
-            contacts.append((d, ux, uy, wall))
+            d_goal = _wall_distance(goal[0], goal[1], wall)[0]
+            contacts.append((d, ux, uy, wall, d_goal))
 
-        for (d, ux, uy, wall) in contacts:
+        for (d, ux, uy, wall, d_goal) in contacts:
             if d < nearest:
                 nearest = d
             if d >= p.rho0:
@@ -362,6 +376,14 @@ class ApfController(object):
             if mag > p.rep_max:
                 mag = p.rep_max
             mag *= rep_scale
+            # GNRON：柱子沿用机体-目标距离衰减（保留避障间距）；
+            # 墙体按目标-墙表面邻近度衰减（目标近墙时保证可达，破首门穿越 y 伪平衡）。
+            if p.rep_goal_decay > 0.0:
+                if wall is None:
+                    if dist_ag < p.rho0:
+                        mag *= (dist_ag / p.rho0) ** p.rep_goal_decay
+                elif d_goal < p.rho0:
+                    mag *= (d_goal / p.rho0) ** p.rep_goal_decay
             fx += mag * ux
             fy += mag * uy
 

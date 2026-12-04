@@ -249,6 +249,105 @@ class TestWalls(unittest.TestCase):
         self.assertGreater(mw, 0.02)
 
 
+class TestGnronGateReachability(unittest.TestCase):
+    """#11 首门对齐：目标贴近静态墙时经典 APF 卡在伪平衡点，GNRON 修复后可达。
+
+    场景取自 seed 42 联合复飞 73.634 s：位姿 (7.871,1.876,1.534)，
+    目标 (7.860,1.500,1.600)，正侧墙 wall_door_ring map x[7.5,11.5] y[0.9,1.1]。
+    目标 y=1.5 距墙缘 y=1.1 仅 0.4 m，落在 rho0=1.2 斥力区内，经典 APF 的
+    墙斥力(+y)抵消目标引力(-y)，横向指令≈0，水平误差卡在 ~0.38 m>0.25 阈值。
+    """
+    WALL = Wall(7.5, 11.5, 0.9, 1.1, 0.0, 2.0)
+    START = (7.871, 1.876, 1.534)
+    GOAL = (7.860, 1.500, 1.600)
+
+    def test_classic_force_balance_trap(self):
+        # rep_goal_decay=0：经典 APF 单步横向力≈0（墙斥力顶住引力），复现 #11
+        ctrl = ApfController(ApfParams(rep_goal_decay=0.0))
+        cmd = ctrl.step(self.START, self.GOAL, [], 0.033,
+                        walls=[self.WALL], speed_limit=0.3)
+        self.assertLess(abs(cmd.vy), 0.01, "经典 APF 横向指令应被墙斥力顶到≈0")
+
+    def test_gnron_single_step_converges(self):
+        # 默认 rep_goal_decay=2：同输入单步即朝目标收敛（-y）
+        cmd = ApfController().step(self.START, self.GOAL, [], 0.033,
+                                   walls=[self.WALL], speed_limit=0.3)
+        self.assertLess(cmd.vy, -0.2, "GNRON 修复后应朝目标收敛")
+
+    def test_gnron_reaches_gate_target(self):
+        ctrl = ApfController()
+        ok, _t, _mp, mw = simulate(ctrl, self.START, self.GOAL, [],
+                                   walls=[self.WALL], speed_limit=0.3,
+                                   max_time=30.0)
+        self.assertTrue(ok, "GNRON 修复后应到达首门对齐目标（reach_tol 内）")
+        self.assertGreater(mw, 0.3, "到位过程仍与墙保持安全间距")
+
+    def test_far_goal_repulsion_unchanged(self):
+        # dist>=rho0 时因子=1：远处目标斥力与经典 APF 完全一致（柱区避障不受影响）
+        w = Wall(2.0, 4.0, -0.1, 0.1, 0.0, 2.0)
+        pos = (3.0, -0.6, 1.2); goal = (3.0, -3.0, 1.2)  # dist 2.4 > rho0
+        gnron = ApfController().step(pos, goal, [], 0.1, walls=[w])
+        classic = ApfController(ApfParams(rep_goal_decay=0.0)).step(
+            pos, goal, [], 0.1, walls=[w])
+        self.assertAlmostEqual(gnron.vx, classic.vx, places=9)
+        self.assertAlmostEqual(gnron.vy, classic.vy, places=9)
+
+
+class TestGateCrossWallReachability(unittest.TestCase):
+    """#11 首门穿越：目标在开口中心 y=1.5、门平面 x≈8.51。机体须以
+    y∈[1.335,1.765]（开口 y[1.1,2.0] 内缩 iris 碰撞盒半宽 0.235）越门，
+    否则碰撞盒撞门墙边缘、真值 x 物理停滞（VM seed 42 卡 x≈8.27）。
+
+    经典 APF（decay=0）墙斥力把机体顶在 y≈1.877 横向伪平衡（开口上缘外），
+    越门时 y=1.870>1.765 撞缘；按目标-墙表面邻近度衰减墙斥力后 y 收敛 1.665，
+    越门 y=1.680 净空。柱子仍按机体-目标距离衰减，避障间距不变。
+    """
+    WALL = Wall(7.5, 11.5, 0.9, 1.1, 0.0, 2.0)
+    START = (7.90, 1.70, 1.60)
+    GOAL = (9.34, 1.50, 1.00)
+    PLANE = 8.51
+    EDGE_HI = 2.0 - 0.235   # 1.765：碰撞盒上缘不越开口上缘
+    EDGE_LO = 1.1 + 0.235   # 1.335：碰撞盒下缘不越墙顶
+
+    def _cross_y(self, ctrl):
+        pos = list(self.START)
+        dt = 0.05
+        yc = None
+        cmd = None
+        for _ in range(800):
+            cmd = ctrl.step(tuple(pos), self.GOAL, [], dt,
+                            walls=[self.WALL], speed_limit=0.3)
+            px = pos[0]
+            if cmd.reached:
+                break
+            pos[0] += cmd.vx * dt
+            pos[1] += cmd.vy * dt
+            pos[2] += cmd.vz * dt
+            if yc is None and px < self.PLANE <= pos[0]:
+                yc = pos[1]
+        return yc, pos, cmd.reached
+
+    def test_classic_traps_at_opening_edge(self):
+        # decay=0：横向卡在开口上缘外的伪平衡，到不了开口中心目标
+        _yc, pos, ok = self._cross_y(ApfController(ApfParams(rep_goal_decay=0.0)))
+        self.assertFalse(ok, "经典 APF 应卡在开口边缘伪平衡、到不了目标")
+        self.assertGreater(pos[1], self.EDGE_HI, "经典 APF 横向平衡应贴在开口上缘外")
+
+    def test_fix_crosses_within_opening(self):
+        # 默认 decay=2：越门平面时碰撞盒完整落在开口内（净空上下缘）
+        yc, _pos, _ok = self._cross_y(ApfController())
+        self.assertIsNotNone(yc, "修复后应越过门平面")
+        self.assertLess(yc, self.EDGE_HI, "越门时碰撞盒上缘须净空开口上缘")
+        self.assertGreater(yc, self.EDGE_LO, "越门时碰撞盒下缘须净空墙顶")
+
+    def test_fix_reaches_beyond_gate(self):
+        ok, _t, _mp, mw = simulate(ApfController(), self.START, self.GOAL, [],
+                                   walls=[self.WALL], speed_limit=0.3,
+                                   max_time=40.0)
+        self.assertTrue(ok, "修复后应到达门外目标")
+        self.assertGreater(mw, 0.3, "越门过程仍与墙保持安全间距")
+
+
 class TestBounds(unittest.TestCase):
 
     def test_push_inward_near_edge(self):

@@ -85,6 +85,26 @@ class PassageDetectorTest(unittest.TestCase):
         self.assertAlmostEqual(y, 2.5)
         self.assertAlmostEqual(z, 1.0)
 
+    def test_gate2_does_not_match_a_black_mask_boundary_as_a_wall(self):
+        matrix = np.array([[385.36, 0.0, 320.5], [0.0, 385.36, 240.5], [0.0, 0.0, 1.0]])
+        rpy = [0.0, np.pi / 2, 0.0]
+        rotation = rpy_to_matrix(rpy) @ OPTICAL_TO_CAMERA
+        wall_foot = np.array([[11.4, 1.0, 0.0], [11.6, 1.0, 0.0],
+                              [11.6, 3.0, 0.0], [11.4, 3.0, 0.0]])
+        for camera_x in (10.75, 11.84):
+            for intensity, expected in ((230, [(11.5, 3.5, 1.0)]), (0, [])):
+                with self.subTest(camera_x=camera_x, intensity=intensity):
+                    camera = np.array([camera_x, 3.5, 1.7])
+                    projected = (wall_foot - camera) @ rotation @ matrix.T
+                    pixels = np.rint(projected[:, :2] / projected[:, 2:3]).astype(np.int32)
+                    frame = np.full((480, 640, 3), 120, dtype=np.uint8)
+                    cv2.fillConvexPoly(frame, pixels, (intensity,) * 3)
+
+                    detections = PassageDetector().detect(frame, matrix, camera, [0, 0, 0, 1],
+                                                         [0, 0, 0], rpy)
+                    self.assertEqual([g.center for g in detections if (g.kind, g.index) == ("gate", 2)],
+                                     expected)
+
     def test_gate1_yaw_recovery_requires_two_recent_agreeing_images(self):
         detector = PassageDetector()
         frame = np.zeros((16, 16, 3), dtype=np.uint8)
@@ -106,6 +126,56 @@ class PassageDetectorTest(unittest.TestCase):
             self.assertEqual(detect(11.0), other_side)
             self.assertIsNone(detect(11.2))
             self.assertIsNone(detect(11.4))
+
+    def test_gate1_cross_recovery_rejects_a_high_score_on_a_clipped_wall(self):
+        detector = PassageDetector()
+        history = detector.gate_approach_observations[0]
+        history.extend([(4.0, 8.60, 1.5), (4.2, 8.62, 1.5)])
+        camera = np.array([8.15, 1.50, 1.3])
+
+        def score(centers, *_):
+            return 0.91 * (np.isclose(centers[:, 0], 8.62) & (centers[:, 1] == 1.5))
+
+        def projection(visible_wall_points):
+            def distances(points, *_):
+                edge = np.full(points.shape[:-1], 20.0)
+                if points.shape[1] == 24:
+                    edge[:, visible_wall_points:] = np.inf
+                return edge
+            return distances
+
+        with patch.object(detector, "gate_scores", side_effect=score):
+            self.assertIsNone(detector._recover_gate1_cross(10.0, camera, np.eye(3), projection(11)))
+            gate = detector._recover_gate1_cross(10.0, camera, np.eye(3), projection(24))
+            self.assertIsNotNone(gate)
+            np.testing.assert_allclose(gate.center, [8.62, 1.50, 1.0])
+            self.assertIsNone(detector._recover_gate1_cross(11.1, camera, np.eye(3), projection(24)))
+
+    def test_gate1_cross_rejects_a_lane_switch_outside_the_near_anchor(self):
+        for lane, other_lane in ((1.5, 3.5), (3.5, 1.5)):
+            with self.subTest(lane=lane):
+                detector = PassageDetector()
+                history = detector.gate_approach_observations[0]
+                history.extend([(8.8, 8.62, lane), (9.4, 8.68, lane), (9.6, 8.72, lane)])
+                camera = np.array([8.41, 2.32 if lane == 1.5 else 2.68, 0.88])
+                wrong = PassageDetection("gate", 1, (8.76, other_lane, 1.0), 0.62)
+                correct = PassageDetection("gate", 1, (8.74, lane, 1.0), 0.54)
+
+                def detect(gate, stamp, position=camera):
+                    return detector._detect_gate_nearby(1, gate, stamp, stamp - 0.2, None,
+                                                        np.eye(3), position, np.eye(3), None)
+
+                self.assertIsNone(detector._near_gate_anchor(1, 10.0, camera))
+                with patch.object(detector, "_recover_gate1_approach", return_value=None):
+                    prior = list(history)
+                    self.assertIsNone(detect(wrong, 10.0))
+                    self.assertEqual(list(history), prior)
+                    self.assertEqual(detect(correct, 10.2), correct)
+                    self.assertEqual(detect(wrong, 10.4, camera - [0.7, 0, 0]), wrong)
+
+                history.clear()
+                history.extend(prior)
+                self.assertEqual(detect(wrong, 11.0), wrong)
 
     def test_gate2_approach_retry_requires_distinct_recent_images(self):
         detector = PassageDetector()
