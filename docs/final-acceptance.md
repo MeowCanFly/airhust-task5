@@ -2,7 +2,9 @@
 
 > 验收日期：2026-12-05
 >
-> 代码：`cdda418`（`feat/mission_control-evaluation-release`）
+> 实现与三 seed 验证提交：`cdda418`
+>
+> 最终交付：squash 合入后的 `main` 最新提交
 >
 > 环境：Ubuntu 20.04、ROS Noetic、PX4 SITL、Gazebo Classic 11、`DISPLAY=:0`
 >

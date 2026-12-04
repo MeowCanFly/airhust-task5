@@ -1,7 +1,8 @@
 # 第五关提交评测就绪度审查
 
-> 审查对象：`feat/mission_control-eval-ready`。初查基线为 `cb197bd`；
-> 最终验收代码为 `cdda418`，叠加本目录的 Markdown 文档。
+> 审查对象：第五关提交评测分支。初查基线为 `cb197bd`。
+>
+> 实现与三 seed 验证快照为 `cdda418`；squash 合入后以 `main` 最新提交作为最终交付。
 >
 > 审查日期：2026-12-05。
 >
@@ -122,7 +123,7 @@ python3 -m pip install --user -r src/perception_vision/requirements-yolo.txt
 ```bash
 git clone <仓库地址> airhust-task5
 cd airhust-task5
-git checkout cdda418
+# 默认 main 即最终 squash 交付提交；cdda418 是上述 VM/三 seed 的实现验证快照。
 
 source /opt/ros/noetic/setup.bash
 source ~/airhust_ws/devel/setup.bash --extend
@@ -376,7 +377,8 @@ rosbag record -O ~/airhust_eval/seed42/rosbag.bag \
 
 ## 10. 提交前 checklist
 
-- [x] 固定最终 commit `cdda418`；提交前清理未跟踪证据和临时产物。
+- [x] 将实现与三 seed 验证固定到 `cdda418`；最终交付以 squash 后的 `main` HEAD 为准，
+  提交前清理未跟踪证据和临时产物。
 - [x] `git diff --check` 通过。
 - [x] 当前 commit 在隔离 Noetic worktree 完成 `catkin_make`。
 - [x] 当前 commit 的 `catkin_make run_tests && catkin_test_results` 为 258 tests、0 error/failure/skip。
