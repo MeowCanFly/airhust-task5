@@ -10,7 +10,7 @@ import numpy as np
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE_DIR / "scripts"))
 
-from detectors.pad import PadDetection, PadDetector
+from detectors.pad import PadDetection, PadDetector, PadTrackFilter
 
 
 class FakeBox:
@@ -63,6 +63,52 @@ class PadDetectorTest(unittest.TestCase):
         self.assertEqual(0.6, model.options["conf"])
         self.assertEqual("cpu", model.options["device"])
         self.assertFalse(model.options["verbose"])
+
+    def test_track_filter_allows_bounded_same_label_edge_extension(self):
+        shape = (480, 640, 3)
+        tracker = PadTrackFilter()
+        full = PadDetection("pangu", 0.97, np.array([35, 91, 398, 448]))
+        clipped = PadDetection("pangu", 0.96, np.array([3, 133, 381, 480]))
+
+        self.assertTrue(tracker.accept(full, shape, 10.0, [15.00, -2.00, 0.0]))
+        self.assertTrue(tracker.accept(clipped, shape, 10.2, [15.05, -2.01, 0.0]))
+        self.assertFalse(tracker.accept(clipped, shape, 10.2, [15.05, -2.01, 0.0]))
+
+    def test_track_filter_rejects_clipping_without_a_recent_full_box(self):
+        shape = (480, 640, 3)
+        clipped = PadDetection("pangu", 0.96, np.array([3, 133, 381, 480]))
+        self.assertFalse(
+            PadTrackFilter().accept(clipped, shape, 10.0, [15.0, -2.0, 0.0])
+        )
+
+    def test_track_filter_enforces_age_confidence_overlap_and_map_motion(self):
+        shape = (480, 640, 3)
+        full = PadDetection("pangu", 0.97, np.array([35, 91, 398, 448]))
+        clipped = PadDetection("pangu", 0.96, np.array([3, 133, 381, 480]))
+
+        tracker = PadTrackFilter()
+        self.assertTrue(tracker.accept(full, shape, 10.0, [15.0, -2.0, 0.0]))
+        self.assertFalse(tracker.accept(clipped, shape, 11.31, [15.0, -2.0, 0.0]))
+
+        tracker = PadTrackFilter()
+        self.assertTrue(tracker.accept(full, shape, 10.0, [15.0, -2.0, 0.0]))
+        low_confidence = PadDetection("pangu", 0.70, clipped.xyxy)
+        self.assertFalse(
+            tracker.accept(low_confidence, shape, 10.2, [15.0, -2.0, 0.0])
+        )
+
+        tracker = PadTrackFilter()
+        self.assertTrue(tracker.accept(full, shape, 10.0, [15.0, -2.0, 0.0]))
+        self.assertFalse(
+            tracker.accept(clipped, shape, 10.2, [15.5, -2.0, 0.0])
+        )
+
+        tracker = PadTrackFilter()
+        self.assertTrue(tracker.accept(full, shape, 10.0, [15.0, -2.0, 0.0]))
+        unrelated = PadDetection("pangu", 0.96, np.array([600, 100, 640, 480]))
+        self.assertFalse(
+            tracker.accept(unrelated, shape, 10.2, [15.0, -2.0, 0.0])
+        )
 
 
 if __name__ == "__main__":

@@ -33,6 +33,8 @@ rostopic echo /vision/passage_targets
 
 二维码的 `label` 为 `qr:<类别>`，图片检测为 `pad:<类别>`，类别均为 `doubao`、`qianwen` 或 `pangu`。`pose.position` 是目标中心与地面的交点估计，坐标系为 MAVROS `map`。未识别到、输入超时、缺少标定或位姿无效时发布空数组。相同 label 在同一帧保留最高置信度结果。
 
+图片框触及相机边界时默认不用于地面投影。若同一类别在 1.3 s 内刚有一帧完整框，当前裁切框仍保持高置信度、与上一框明显重叠且用当前位姿投影后的地图位置跳变不超过 0.35 m，则允许继续输出，最多延长 8 个新图像周期。该连续性只使用当前图像和当前 MAVROS 位姿，不把旧结果直接改写为新时间戳；窗口外、低置信度、错类别或地图跳变时仍发布空数组。
+
 ## 门环输出
 
 `/vision/passage_targets` 以 5 Hz 发布 `mission_msgs/PassageTargetArray`。门按 map x 从小到大编号 1、2，方环编号 1。位姿局部 +x 指向 map +x。目标失去可靠观测后保留最近一次位置并置 `visible=false`、`confidence=0`，供下游判断失锁。尚未观测到目标时发布空数组。
@@ -68,6 +70,11 @@ seed 42 使用 PX4 SITL 飞过两道门前后的预设采样点，视觉节点�
 | pad_enabled | false | 是否加载 YOLO 图片检测器 |
 | pad_model_path | 空 | ONNX 路径，pad.launch 已填默认值 |
 | pad_confidence | 0.5 | YOLO 置信度阈值 |
+| pad_track_age | 1.3 | 裁切框仅可从最近完整框延续的最长图像时间，秒 |
+| pad_track_max_frames | 8 | 裁切框最多连续延长的图像周期数 |
+| pad_track_min_confidence | 0.80 | 裁切框延续所需最低 YOLO 置信度 |
+| pad_track_max_center_jump | 0.35 | 裁切框相邻地图中心最大跳变，米 |
+| pad_track_min_iou | 0.20 | 裁切框与上一框最小 IoU |
 | pad_device | cpu | 推理设备 |
 | pad_imgsz | 640 | YOLO 输入尺寸 |
 | passage_enabled | false | 启用门环定位，pad.launch 和 passage.launch 默认开启 |

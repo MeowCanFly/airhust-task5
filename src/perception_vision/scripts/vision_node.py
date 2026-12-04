@@ -53,9 +53,10 @@ class VisionNode:
                 PassageTargetArray, queue_size=1,
             )
         self.pad_detector = None
+        self.pad_track_filter = None
         pad_enabled = bool(rospy.get_param("~pad_enabled", False))
         if pad_enabled:
-            from detectors.pad import PadDetector
+            from detectors.pad import PadDetector, PadTrackFilter
 
             self.pad_detector = PadDetector(
                 model_path=rospy.get_param("~pad_model_path", ""),
@@ -69,6 +70,13 @@ class VisionNode:
             except Exception as error:
                 # Keep gate and QR processing available if warm-up fails.
                 rospy.logwarn("PAD warm-up failed: %s", error)
+            self.pad_track_filter = PadTrackFilter(
+                max_age=float(rospy.get_param("~pad_track_age", 1.3)),
+                max_extended_frames=int(rospy.get_param("~pad_track_max_frames", 8)),
+                min_confidence=float(rospy.get_param("~pad_track_min_confidence", 0.80)),
+                max_center_jump=float(rospy.get_param("~pad_track_max_center_jump", 0.35)),
+                min_iou=float(rospy.get_param("~pad_track_min_iou", 0.20)),
+            )
         process_rate = float(rospy.get_param("~process_rate", 5.0))
         if process_rate <= 0:
             raise ValueError("process_rate must be positive")
@@ -207,19 +215,7 @@ class VisionNode:
                 if text not in self.allowed_qr_text:
                     rospy.logwarn_throttle(5.0, "Ignoring unexpected QR content: %s", text)
                     continue
-                candidates.append(("qr:" + text, 1.0, center))
-
-            if self.pad_detector is not None:
-                for detection in self.pad_detector.detect(frame):
-                    # The PAD model can classify a QR sign as a logo.
-                    if (not detection.has_projectable_center(frame.shape)
-                            or any(detection.contains(center) for center in qr_centers)):
-                        continue
-                    candidates.append((
-                        "pad:" + detection.label,
-                        detection.confidence,
-                        detection.center,
-                    ))
+                candidates.append(("qr:" + text, 1.0, center, None))
 
             pose = pose_msg.pose
             drone_position = [pose.position.x, pose.position.y, pose.position.z]
@@ -229,17 +225,42 @@ class VisionNode:
                 pose.orientation.z,
                 pose.orientation.w,
             ]
+            if self.pad_detector is not None:
+                for detection in self.pad_detector.detect(frame):
+                    # The PAD model can classify a QR sign as a logo.
+                    if any(detection.contains(center) for center in qr_centers):
+                        continue
+                    point = pixel_to_map(
+                        detection.center,
+                        camera_info.K,
+                        drone_position,
+                        drone_quaternion,
+                        self.camera_translation,
+                        self.camera_rpy,
+                        self.ground_z,
+                    )
+                    if point is None or not self.pad_track_filter.accept(
+                            detection, frame.shape, image_msg.header.stamp.to_sec(), point):
+                        continue
+                    candidates.append((
+                        "pad:" + detection.label,
+                        detection.confidence,
+                        detection.center,
+                        point,
+                    ))
+
             results = {}
-            for label, confidence, center in candidates:
-                point = pixel_to_map(
-                    center,
-                    camera_info.K,
-                    drone_position,
-                    drone_quaternion,
-                    self.camera_translation,
-                    self.camera_rpy,
-                    self.ground_z,
-                )
+            for label, confidence, center, point in candidates:
+                if point is None:
+                    point = pixel_to_map(
+                        center,
+                        camera_info.K,
+                        drone_position,
+                        drone_quaternion,
+                        self.camera_translation,
+                        self.camera_rpy,
+                        self.ground_z,
+                    )
                 if point is None:
                     continue
 
