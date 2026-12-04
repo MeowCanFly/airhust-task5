@@ -4,7 +4,7 @@
 
 ## 当前基线
 
-- 主线基线：`cb197bd22049a409557047d3ce3b07410bc0ec04`。
+- 最终集成基线：`b0dbd29`；视觉实现文件自 PR #95 合入后未再改动。
 - 视觉分支：`docs/perception_vision-final-handoff`。
 - 本文档所在分支只增加本报告；视觉实现已经通过独立 PR 合入主线。
 - 视觉节点继续遵守 [interfaces.md](../../../docs/interfaces.md)：5 Hz 发布 `/vision/recognitions` 和 `/vision/passage_targets`，不控制飞行状态，不发布 setpoint，不读取 Gazebo 真值参与控制。
@@ -59,7 +59,7 @@ seed 2026 的 `pangu` 在 73.404–74.404 s 始终被 ONNX 以 0.963–0.972 的
 
 ### 全包测试
 
-- 最新主线 `cb197bd` 在干净归档构建中：全工作区 **243 tests, 0 errors, 0 failures, 0 skipped**。
+- 最终候选 `b0dbd29` 在 Noetic VM：全工作区 **255 tests, 0 errors, 0 failures, 0 skipped**。
 - PR #95 修改后的 `perception_vision`：**36 tests, 0 errors, 0 failures, 0 skipped**。
 - PR #95 的 GitHub Actions build 通过。
 
@@ -103,10 +103,13 @@ SHA-256：`e9f482b3ce34712dc283b536d5e9471148e028917ae3b0429e8c3ae6e6e37cd4`
 
 ## 未解决风险
 
-- **多 seed 验收仍按 1/3 记录。** seed 42 只有在 `4e5bef1` 的历史完整架次完成两门、QR、正确 PAD 和 DONE；这不是当前 `cb197bd` 的复飞结果。seed 7 和 seed 2026 尚未在当前最终主线完成。
-- **首门观测位置搜索仍依赖集成侧。** 默认 `(8.05,2.50,1.60)` 是 seed 42 的一次标定值。当前随机布局的首门 x 范围为 map 8.5–9.5 m，lane 可为 y=1.5/2.5/3.5 m。默认点会同时出现 x 和 y 偏差。手动 x/y override 只能证明门出画原因，不能作为最终生产方案。
-- 最新 `cb197bd` 默认 launch 的 seed 7 架次执行了 #96 的 ±60° 航向扫描和 #98 的观测点等待，但真值投影的 274 个 GATE_ALIGN 帧中门中心均为 0/274 可见，最多只有 3/8 角点擦入边缘，未达到连续 3 个不同图像的锁定条件。需要任务控制按已知首门搜索区域执行安全的位置搜索，或引入可验证的低置信粗定位；单纯扩大视觉阈值无法从无目标像素中恢复。
-- 最新的完整 seed 42/7/2026 回归尚未全部到达 DONE。此前 seed 2026 到过 `PAD_APPROACH`，但第二门随机失锁；PR #95 已在同输入节点回放中修复后续图片连续性，仍需在包含位置搜索和 #96/#98 的最终默认 launch 上复飞。
+- **最终集成候选 `b0dbd29` 已完成三 seed 通过。** seed 42/7/2026 分别识别
+  `doubao/qianwen/pangu`，均完成两门、匹配 PAD 和 `DONE`。
+- **首门位置搜索已由集成侧实现。** 默认 launch 在两个高度上覆盖
+  y=1.5/2.5/3.5 m 六个门道航点；视觉仍只输出相机可见的真实检测，不读取真值。
+- 早期 `cb197bd` 在 seed 7 的固定观测点曾连续 274 个周期看不到门心，这推动集成侧增加
+  双高度、三车道搜索；最终 `b0dbd29` 的 seed 7 已完成整机闭环。
+- 最终三 seed 的详细状态、落点与几何碰撞复核见 `src/mission_control/docs/validation.md`。
 - 第二门候选存在少量 200–273 ms 回调，但测试中没有造成发布缺口。后续若目标机 CPU 更慢，应增加搜索预算或降低候选数，并以新回放证明不会牺牲正确侧检出。
 
 ## 答辩素材
