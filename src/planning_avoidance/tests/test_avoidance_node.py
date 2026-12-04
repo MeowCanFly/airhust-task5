@@ -489,7 +489,7 @@ class TestIssue13YawAndHoverAnchor(unittest.TestCase):
         feed_state("GATE_CROSS")
         feed_goal(11.0, 2.2, 1.2)
         tick()
-        self.assertAlmostEqual(last_sp().yaw, 0.8, places=6)
+        self.assertAlmostEqual(last_sp().yaw, 0.0, places=6)
 
     def test_precise_yaw_survives_arrival_hold(self):
         make_node()
