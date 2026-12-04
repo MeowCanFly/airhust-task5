@@ -111,6 +111,25 @@ class PadNodeIntegrationTest(unittest.TestCase):
                 self.assertAlmostEqual(0.0, recognition.pose.position.y, delta=0.12)
                 self.assertAlmostEqual(0.0, recognition.pose.position.z, delta=1e-6)
 
+        qr = cv2.imread(str(Path(__file__).resolve().parent / "data" / "doubao.png"))
+        qr = cv2.resize(qr, (200, 200), interpolation=cv2.INTER_NEAREST)
+        self.set_target("empty")
+        self.frame[140:340, 40:240] = qr
+        self.input_timer = rospy.Timer(rospy.Duration(0.05), self.publish_inputs)
+        result = self.wait_for_label("qr:doubao")
+        self.input_timer.shutdown()
+        self.assertEqual(["qr:doubao"], [item.label for item in result.results])
+
+        logo = cv2.imread(str(Path(__file__).resolve().parent / "data" / "pad_doubao.png"))
+        logo = cv2.resize(logo, (200, 200), interpolation=cv2.INTER_NEAREST)
+        self.frame[140:340, 400:600] = logo
+        self.input_timer = rospy.Timer(rospy.Duration(0.05), self.publish_inputs)
+        result = self.wait_for_label("pad:doubao")
+        self.input_timer.shutdown()
+        detections = {item.label: item.pose.position for item in result.results}
+        self.assertEqual({"qr:doubao", "pad:doubao"}, set(detections))
+        self.assertGreater(abs(detections["qr:doubao"].y - detections["pad:doubao"].y), 0.5)
+
         self.set_target("empty")
         self.input_timer = rospy.Timer(rospy.Duration(0.05), self.publish_inputs)
         self.wait_for_empty()

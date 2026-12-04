@@ -199,15 +199,22 @@ class VisionNode:
         self.publish_passages(now, frame, image_msg.header.stamp, camera_info)
         try:
             candidates = []
+            qr_centers = []
             for detection in self.qr_detector.detect(frame):
+                center = detection.center
+                qr_centers.append(center)
                 text = detection.text.strip()
                 if text not in self.allowed_qr_text:
                     rospy.logwarn_throttle(5.0, "Ignoring unexpected QR content: %s", text)
                     continue
-                candidates.append(("qr:" + text, 1.0, detection.center))
+                candidates.append(("qr:" + text, 1.0, center))
 
             if self.pad_detector is not None:
                 for detection in self.pad_detector.detect(frame):
+                    # The PAD model can classify a QR sign as a logo.
+                    if (not detection.has_projectable_center(frame.shape)
+                            or any(detection.contains(center) for center in qr_centers)):
+                        continue
                     candidates.append((
                         "pad:" + detection.label,
                         detection.confidence,

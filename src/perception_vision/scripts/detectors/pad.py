@@ -21,6 +21,17 @@ class PadDetection:
             (self.xyxy[1] + self.xyxy[3]) / 2.0,
         ])
 
+    def has_projectable_center(self, frame_shape):
+        # A box clipped by the camera boundary gives a biased ground position.
+        height, width = frame_shape[:2]
+        left, top, right, bottom = self.xyxy
+        return 1.0 < left < right < width - 1.0 and 1.0 < top < bottom < height - 1.0
+
+    def contains(self, pixel):
+        left, top, right, bottom = self.xyxy
+        x, y = pixel
+        return left <= x <= right and top <= y <= bottom
+
 
 class PadDetector:
     ALLOWED_LABELS = {"doubao", "pangu", "qianwen"}
