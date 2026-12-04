@@ -611,7 +611,7 @@ class MissionStateMachine(object):
             self._transition(States.QR_INSPECT, now, "Both gates crossed")
 
     def _gate1_observation_pending(self):
-        """Allow a nominal approach only before the first gate is observable."""
+        """Require complete XYZ at the observation point before precise alignment."""
         if (self.config.passage_mode != "gate"
                 or self.current_passage_index != 1 or self.pose is None):
             return False
@@ -623,8 +623,12 @@ class MissionStateMachine(object):
         )
         if horizontal <= self.config.position_xy_tolerance:
             return abs(self.pose.z - self.config.gate1_observe_z) > self.config.position_z_tolerance
-        # Keep the exact alignment x from becoming pending due to float rounding.
-        return self.pose.x < self.config.gate1_observe_x - self.config.position_xy_tolerance - 1e-9
+        # Any horizontal miss keeps the observation pending. Crossing the
+        # observation x alone must not release precise alignment: the exact
+        # alignment point has a different y, and the existing x cutoff let
+        # the state machine skip full XYZ arrival (issue #11, 2026-12-04).
+        # Once locked, gate1_alignment_locked suppresses this entirely.
+        return True
 
     def _track_passage_visibility(self, sample, now):
         if not sample.valid or not self._fresh(sample.stamp, now, self.config.passage_timeout):

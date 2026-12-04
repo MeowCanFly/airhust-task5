@@ -191,6 +191,14 @@ class StateMachineTest(unittest.TestCase):
 
         for _ in range(3):
             now += 0.1
+            common_inputs(machine, now, pose=(8.05, 2.5, 2.2))
+            machine.add_passage_targets(passage(now, index=1))
+            update(machine, now)
+        self.assertTrue(machine.gate1_alignment_locked)
+        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.6))
+
+        for _ in range(3):
+            now += 0.1
             common_inputs(machine, now, pose=(7.8, -2.5, 1.6))
             machine.add_passage_targets(passage(now, index=1))
             update(machine, now)
@@ -518,6 +526,30 @@ class StateMachineTest(unittest.TestCase):
             common_inputs(machine, stamp, pose=(7.92, 2.70, 2.02))
             machine.add_passage_targets(passage(stamp, index=1, visible=True))
             update(machine, stamp)
+        self.assertFalse(machine.gate1_alignment_locked)
+        self.assertEqual(machine.goal, Goal(8.05, 2.5, 2.2))
+
+    def test_gate1_x_crossing_alone_cannot_release_observation(self):
+        machine = focused_machine(
+            States.GATE_ALIGN, initial_pose=(7.806, 1.905, 2.220)
+        )
+        for stamp in (10.1, 10.2, 10.3):
+            common_inputs(machine, stamp, pose=(7.806, 1.905, 2.220))
+            machine.add_passage_targets(passage(stamp, index=1, visible=True))
+            update(machine, stamp)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertEqual(machine.passage_visible_count, 3)
+        self.assertFalse(machine.gate1_alignment_locked)
+        self.assertEqual(machine.goal, Goal(8.05, 2.5, 2.2))
+
+    def test_gate1_x_crossing_with_y_in_tolerance_still_checks_z(self):
+        machine = focused_machine(
+            States.GATE_ALIGN, initial_pose=(7.90, 2.45, 1.90)
+        )
+        common_inputs(machine, 10.1, pose=(7.90, 2.45, 1.90))
+        machine.add_passage_targets(passage(10.1, index=1, visible=True))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
         self.assertFalse(machine.gate1_alignment_locked)
         self.assertEqual(machine.goal, Goal(8.05, 2.5, 2.2))
 

@@ -30,6 +30,16 @@ launch XML 与 `git diff --check` 通过。本轮未执行 `catkin_make`、ROS m
 src/mission_control/test/test_state_machine.py` 共 34/34 通过。尚未执行 1.60 m 参数的
 seed 42 整机实飞，穿越高度和安全间距仍需 VM 验证，不能记为通过。
 
+2026-12-04 首门观测到位判据收紧：依据 #11 视觉组 `ceae903` 限速架次的实飞取证
+（下发精确目标位姿 `(7.806, 1.905, 2.220)` 距观测点水平 0.644 m，超过 0.25 m 容差），
+移除 `_gate1_observation_pending()` 里“x 越过 7.80 即放行”的分支；水平误差超出
+`position_xy_tolerance` 时一律保持观测中，首次进入精确对齐必须通过完整 XYZ 到位。
+锁存机制不变，`_reset_passage_visibility()` 不清除锁存，SAFE_HOLD 恢复后继续精确对齐。
+新增 2 项回归：x 越过 7.80 但 y 超差不得放行；y 在容差内但 z 超差仍继续观测；
+主线用例补齐观测点阶段。输入 = mock 单测数据，seed 不适用。本地 `python3
+src/mission_control/test/test_state_machine.py` 共 36/36 通过。尚未执行 seed 42 整机
+实飞，修复效果与穿门失锁仍需 VM 复验，不能记为通过。
+
 当前 Windows 环境没有 ROS/Gazebo，Agent 未执行 rostest 或完整仿真。
 2026-12-02 用户在 Linux VM 执行 `catkin_make run_tests_mission_control` 和
 `catkin_test_results`：24 tests，0 errors，0 failures，0 skipped。
