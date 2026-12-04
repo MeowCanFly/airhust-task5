@@ -40,6 +40,10 @@ struct ExtractorParams
   double max_radius = 0.25;
   double max_cluster_diameter = 0.70;
   double max_radial_error = 0.05;
+  // Close pillars can collapse to one horizontal Livox ring. Only clusters
+  // near the sensor may bypass the normal vertical-span/radial-residual gates.
+  double near_field_radius = 0.80;
+  double near_min_xy_span = 0.05;
   int max_input_points = 250000;
 };
 
@@ -63,6 +67,7 @@ struct ExtractionStats
   std::size_t denoised_points = 0;
   std::size_t clusters = 0;
   std::size_t accepted_obstacles = 0;
+  std::size_t near_field_obstacles = 0;
 };
 
 class ObstacleExtractor
