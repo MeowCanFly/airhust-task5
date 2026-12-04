@@ -642,13 +642,16 @@ class StateMachineTest(unittest.TestCase):
         common_inputs(machine, 10.2, pose=(7.92, 2.70, 2.02))
         machine.add_passage_targets(passage(10.2, index=1, visible=False))
         update(machine, 10.2)
-        self.assertEqual(machine.state, States.SAFE_HOLD)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertFalse(machine.gate1_alignment_locked)
+        self.assertEqual(machine.passage_visible_count, 0)
 
         for stamp in (10.3, 10.4):
             common_inputs(machine, stamp, pose=(7.92, 2.70, 2.02))
             machine.add_passage_targets(passage(stamp, index=1, visible=True))
             update(machine, stamp)
-            self.assertEqual(machine.state, States.SAFE_HOLD)
+            self.assertEqual(machine.state, States.GATE_ALIGN)
+            self.assertFalse(machine.gate1_alignment_locked)
         common_inputs(machine, 10.5, pose=(7.92, 2.70, 2.02))
         machine.add_passage_targets(passage(10.5, index=1, visible=True))
         update(machine, 10.5)
@@ -658,6 +661,7 @@ class StateMachineTest(unittest.TestCase):
         machine.add_passage_targets(passage(10.6, index=1, visible=True))
         update(machine, 10.6)
         self.assertEqual(machine.goal, Goal(8.05, 2.5, 1.6))
+        self.assertFalse(machine.gate1_alignment_locked)
 
     def test_gate1_visible_cycles_require_distinct_stamps(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 1.6))
@@ -833,13 +837,14 @@ class StateMachineTest(unittest.TestCase):
         self.assertFalse(machine.gate1_alignment_locked)
         self.assertEqual(machine.goal, Goal(8.05, 2.5, 1.6))
 
-    def test_gate1_invisible_target_cannot_use_observation_approach(self):
+    def test_gate1_invisible_pose_only_allows_safe_observation_search(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(6.5, 0.0, 1.2))
         common_inputs(machine, 10.1, pose=(6.5, 0.0, 1.2))
         machine.add_passage_targets(passage(10.1, index=1, visible=False))
         update(machine, 10.1)
-        self.assertEqual(machine.state, States.SAFE_HOLD)
-        self.assertNotEqual(machine.goal, Goal(8.05, 2.5, 1.6))
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertFalse(machine.gate1_alignment_locked)
+        self.assertEqual(machine.goal, Goal(8.05, 2.5, 1.6))
 
     def test_gate1_observation_requires_fresh_passage_stream(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(6.5, 0.0, 1.2))

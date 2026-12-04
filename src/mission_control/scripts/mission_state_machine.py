@@ -580,11 +580,13 @@ class MissionStateMachine(object):
             observation_goal is not None
             and not self._gate_observation_locked()
         )
-        waiting_at_observation = observation_search and not observation_pending
         target = self._current_passage_target(
             now,
             allow_untracked=observation_search,
-            allow_unstable=waiting_at_observation,
+            # A stale visible=false pose is never used for precise passage.
+            # During the explicit safe search phase it is treated like no
+            # target so lateral search can continue from the geometric point.
+            allow_unstable=observation_search,
         )
         if target is None:
             if observation_search and self.state == States.GATE_ALIGN:
