@@ -1,8 +1,11 @@
 # 第五关最终验收报告
 
-> 验收日期：2026-12-05  
-> 代码：`cdda418`（`feat/mission_control-evaluation-release`）  
-> 环境：Ubuntu 20.04、ROS Noetic、PX4 SITL、Gazebo Classic 11、`DISPLAY=:0`  
+> 验收日期：2026-12-05
+>
+> 代码：`cdda418`（`feat/mission_control-evaluation-release`）
+>
+> 环境：Ubuntu 20.04、ROS Noetic、PX4 SITL、Gazebo Classic 11、`DISPLAY=:0`
+>
 > 方式：逐轮启动单个 Gazebo，记录 rosbag，任务结束后再启动下一 seed
 
 ## 1. 结论
