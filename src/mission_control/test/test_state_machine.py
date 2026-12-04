@@ -443,6 +443,65 @@ class StateMachineTest(unittest.TestCase):
         self.assertEqual(machine.passage_visible_count, 3)
         self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.0))
 
+    def test_gate1_precise_alignment_stays_locked_after_leaving_observation_point(self):
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 2.2))
+        for stamp in (10.1, 10.2, 10.3):
+            common_inputs(machine, stamp, pose=(8.05, 2.5, 2.2))
+            machine.add_passage_targets(passage(stamp, index=1, visible=True))
+            update(machine, stamp)
+        self.assertTrue(machine.gate1_alignment_locked)
+        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.0))
+
+        for stamp, pose in (
+            (10.4, (7.95, 2.0, 1.7)),
+            (10.5, (7.76, 1.5, 1.0)),
+        ):
+            common_inputs(machine, stamp, pose=pose)
+            machine.add_passage_targets(passage(stamp, index=1, visible=True))
+            update(machine, stamp)
+            self.assertEqual(machine.state, States.GATE_ALIGN)
+            self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.0))
+
+    def test_gate1_locked_alignment_recovers_to_precise_goal_after_loss(self):
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 2.2))
+        for stamp in (10.1, 10.2, 10.3):
+            common_inputs(machine, stamp, pose=(8.05, 2.5, 2.2))
+            machine.add_passage_targets(passage(stamp, index=1, visible=True))
+            update(machine, stamp)
+        self.assertTrue(machine.gate1_alignment_locked)
+
+        common_inputs(machine, 10.4, pose=(8.05, 2.5, 2.2))
+        machine.add_passage_targets(passage(10.4, index=1, visible=False))
+        update(machine, 10.4)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+        self.assertTrue(machine.gate1_alignment_locked)
+
+        for stamp, pose in (
+            (10.5, (8.05, 2.5, 2.2)),
+            (10.6, (7.95, 2.0, 1.7)),
+            (10.7, (7.76, 1.5, 1.0)),
+        ):
+            common_inputs(machine, stamp, pose=pose)
+            machine.add_passage_targets(passage(stamp, index=1, visible=True))
+            update(machine, stamp)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+
+        common_inputs(machine, 10.8, pose=(7.76, 1.5, 1.0))
+        machine.add_passage_targets(passage(10.8, index=1, visible=True))
+        update(machine, 10.8)
+        self.assertEqual(machine.goal, Goal(7.8, -2.5, 1.0))
+
+    def test_gate1_lock_requires_full_xyz_and_stable_visibility(self):
+        machine = focused_machine(
+            States.GATE_ALIGN, initial_pose=(7.92, 2.70, 2.02)
+        )
+        for stamp in (10.1, 10.2, 10.3, 10.4):
+            common_inputs(machine, stamp, pose=(7.92, 2.70, 2.02))
+            machine.add_passage_targets(passage(stamp, index=1, visible=True))
+            update(machine, stamp)
+        self.assertFalse(machine.gate1_alignment_locked)
+        self.assertEqual(machine.goal, Goal(8.05, 2.5, 2.2))
+
     def test_gate1_invisible_target_cannot_use_observation_approach(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(6.5, 0.0, 1.2))
         common_inputs(machine, 10.1, pose=(6.5, 0.0, 1.2))

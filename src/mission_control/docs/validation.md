@@ -17,6 +17,11 @@ PassageTarget 常量、禁用接口和三个脚本的 catkin 安装清单。
 视觉流超时禁止接近。
 首门稳定性新增 2 项：实飞位姿下首次可见不得提前完成观测、恢复需要 3 个不同时间戳且重复
 时间戳不计数。恢复与精确对齐共享连续观测计数。
+精确对齐锁存新增 3 项（本轮本地已执行，输入 = mock 单测数据，seed 不适用）：完整 XYZ
+到位且稳定可见后目标锁存，离开观测点不再回跳；失锁后必须重新取得 3 帧新鲜可见，
+恢复后继续精确对齐；未满足完整 XYZ 时不得锁存。2026-12-04 本地 `python3
+src/mission_control/test/test_state_machine.py` 共 33/33 通过，`py_compile`、
+launch XML 与 `git diff --check` 通过。本轮未执行 `catkin_make`、ROS mock 或实时仿真。
 
 当前 Windows 环境没有 ROS/Gazebo，Agent 未执行 rostest 或完整仿真。
 2026-12-02 用户在 Linux VM 执行 `catkin_make run_tests_mission_control` 和
