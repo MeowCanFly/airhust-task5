@@ -271,6 +271,7 @@ class MissionStateMachine(object):
         self.passage_visible_count = 0
         self.passage_visible_stamp = None
         self.gate1_alignment_locked = False
+        self.gate1_cross_center = None  # type: Optional[Goal]
 
         # Recovery and MAVROS service bookkeeping.
         self.resume_state = None
@@ -583,6 +584,8 @@ class MissionStateMachine(object):
         )
         self._set_goal(goal)
         if self._at_goal():
+            if self.config.passage_mode == "gate" and self.current_passage_index == 1:
+                self.gate1_cross_center = Goal(target.x, target.y, target.z)
             next_state = (
                 States.GATE_CROSS if self.config.passage_mode == "gate"
                 else States.RING_CROSS
@@ -605,10 +608,32 @@ class MissionStateMachine(object):
         if self.config.passage_mode == "ring":
             self._transition(States.QR_INSPECT, now, "Ring crossed")
         elif self.current_passage_index == 1:
-            self.current_passage_index = 2
-            self._transition(States.GATE_ALIGN, now, "First gate crossed")
+            self._finish_first_gate(now, "First gate crossed")
         else:
             self._transition(States.QR_INSPECT, now, "Both gates crossed")
+
+    def _finish_first_gate(self, now, reason):
+        self.current_passage_index = 2
+        self.gate1_cross_center = None
+        self._transition(States.GATE_ALIGN, now, reason)
+
+    def _first_gate_cleared_in_hold(self, now):
+        """Confirm clearance while holding, using the center saved at alignment."""
+        center = self.gate1_cross_center
+        if (self.resume_state != States.GATE_CROSS or self.current_passage_index != 1
+                or center is None or self.pose is None):
+            return False
+        passage = self.latest_passage
+        obstacles = self.latest_obstacles
+        return (
+            passage is not None and passage.valid
+            and self._fresh(passage.stamp, now, self.config.passage_timeout)
+            and obstacles is not None and obstacles.valid
+            and self._fresh(obstacles.stamp, now, self.config.obstacle_timeout)
+            and self.pose.x - center.x >= self.config.position_xy_tolerance
+            and abs(self.pose.y - center.y) <= self.config.position_xy_tolerance
+            and abs(self.pose.z - center.z) <= self.config.position_z_tolerance
+        )
 
     def _gate1_observation_pending(self):
         """Require complete XYZ at the observation point before precise alignment."""
@@ -809,14 +834,18 @@ class MissionStateMachine(object):
                 and self.fcu.connected and self.fcu.mode != "OFFBOARD"
                 and self._setpoint_alive(now)):
             self._request_service("set_mode", "OFFBOARD", now)
-        blockers = self._recovery_blockers(now)
+        first_gate_cleared = self._first_gate_cleared_in_hold(now)
+        blockers = self._recovery_blockers(now, first_gate_cleared)
         if blockers:
+            return
+        if first_gate_cleared:
+            self._finish_first_gate(now, "First gate clearance confirmed in SAFE_HOLD")
             return
         resume = self.resume_state
         self.logs.append(("info", "SAFE_HOLD recovered; returning to %s" % resume))
         self._transition(resume, now, "Inputs recovered")
 
-    def _recovery_blockers(self, now):
+    def _recovery_blockers(self, now, first_gate_cleared=False):
         blockers = []
         if not self._fcu_fresh(now) or not self.fcu.connected:
             blockers.append("FCU state")
@@ -835,7 +864,7 @@ class MissionStateMachine(object):
             if (sample is None or not sample.valid or not self._fresh(
                     sample.stamp, now, self.config.obstacle_timeout)):
                 blockers.append("valid obstacles")
-        if self.resume_state in PASSAGE_STATES:
+        if self.resume_state in PASSAGE_STATES and not first_gate_cleared:
             sample = self.latest_passage
             kind = "gate" if self.config.passage_mode == "gate" else "ring"
             valid_target = (

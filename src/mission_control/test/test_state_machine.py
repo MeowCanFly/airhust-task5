@@ -133,6 +133,53 @@ def focused_machine(state, passage_mode="gate", qr_category="doubao", initial_po
 
 
 class StateMachineTest(unittest.TestCase):
+    def test_gate1_safe_hold_handoff_requires_clearance_and_fresh_inputs(self):
+        cases = (
+            ("clear with fresh empty vision batch", (8.95, -2.5, 1.0), True, True, True, True),
+            ("still before gate", (8.55, -2.5, 1.0), True, True, True, False),
+            ("too close to plane", (8.75, -2.5, 1.0), True, True, True, False),
+            ("outside lateral tolerance", (8.95, -2.1, 1.0), True, True, True, False),
+            ("outside height tolerance", (8.95, -2.5, 0.8), True, True, True, False),
+            ("obstacle stream invalid", (8.95, -2.5, 1.0), True, False, True, False),
+            ("vision stream stalled", (8.95, -2.5, 1.0), False, True, True, False),
+            ("offboard lost", (8.95, -2.5, 1.0), True, True, False, False),
+        )
+        for name, pose, vision_fresh, obstacles_valid, offboard, crossed in cases:
+            with self.subTest(name=name):
+                observation = (8.05, 2.5, 2.2)
+                machine = focused_machine(States.GATE_ALIGN, initial_pose=observation)
+                machine.config.max_position_jump = 6.0  # Skip travel between test waypoints.
+                for stamp in (10.1, 10.2, 10.3):
+                    common_inputs(machine, stamp, pose=observation)
+                    machine.add_passage_targets(passage(stamp))
+                    update(machine, stamp)
+                common_inputs(machine, 10.4, pose=(7.8, -2.5, 1.6))
+                machine.add_passage_targets(passage(10.4))
+                update(machine, 10.4)
+                self.assertEqual(machine.state, States.GATE_CROSS)
+
+                common_inputs(machine, 10.5, pose=(8.1, -2.5, 1.0))
+                machine.add_passage_targets(passage(10.5, visible=False))
+                update(machine, 10.5)
+                self.assertEqual(machine.state, States.SAFE_HOLD)
+                held_goal = machine.goal
+
+                now = 11.2
+                common_inputs(machine, now, pose=pose,
+                              mode="OFFBOARD" if offboard else "POSCTL")
+                if vision_fresh:
+                    machine.add_passage_targets(PassageBatch(now, now, "map"))
+                machine.add_obstacles(obstacles(now, valid=obstacles_valid))
+                update(machine, now)
+                if crossed:
+                    self.assertEqual(machine.state, States.GATE_ALIGN)
+                    self.assertEqual(machine.current_passage_index, 2)
+                    self.assertEqual(machine.goal, Goal(*pose))
+                else:
+                    self.assertEqual(machine.state, States.SAFE_HOLD)
+                    self.assertEqual(machine.current_passage_index, 1)
+                    self.assertEqual(machine.goal, held_goal)
+
     def test_exact_state_contract(self):
         self.assertEqual(States.ALL, (
             "INIT", "TAKEOFF", "HOVER_3S", "CROSS_OBSTACLES",
