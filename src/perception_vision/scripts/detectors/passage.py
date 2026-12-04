@@ -246,6 +246,13 @@ class PassageDetector:
         # The first gate's plane is random. Use the approach estimate to reject
         # longitudinal jumps when only a wall end remains in view.
         anchor = self._near_gate_anchor(index, stamp, position)
+        if index == 1 and gate is not None and anchor is None:
+            # Near the crossing plane a clipped wall can match the other lane
+            # even when lateral drift puts the camera outside the near anchor.
+            reference = self._gate_approach_reference(index, stamp, max_age=1.0)
+            if (reference is not None and -0.65 <= position[0] - reference[0] <= 0.28
+                    and gate.center[1] != reference[1]):
+                gate = None
         if index == 1 and (gate is not None or anchor is not None):
             self.gate1_approach_observation = None
         if index == 2 and (gate is not None or anchor is not None):

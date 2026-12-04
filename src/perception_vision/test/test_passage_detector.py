@@ -151,6 +151,32 @@ class PassageDetectorTest(unittest.TestCase):
             np.testing.assert_allclose(gate.center, [8.62, 1.50, 1.0])
             self.assertIsNone(detector._recover_gate1_cross(11.1, camera, np.eye(3), projection(24)))
 
+    def test_gate1_cross_rejects_a_lane_switch_outside_the_near_anchor(self):
+        for lane, other_lane in ((1.5, 3.5), (3.5, 1.5)):
+            with self.subTest(lane=lane):
+                detector = PassageDetector()
+                history = detector.gate_approach_observations[0]
+                history.extend([(8.8, 8.62, lane), (9.4, 8.68, lane), (9.6, 8.72, lane)])
+                camera = np.array([8.41, 2.32 if lane == 1.5 else 2.68, 0.88])
+                wrong = PassageDetection("gate", 1, (8.76, other_lane, 1.0), 0.62)
+                correct = PassageDetection("gate", 1, (8.74, lane, 1.0), 0.54)
+
+                def detect(gate, stamp, position=camera):
+                    return detector._detect_gate_nearby(1, gate, stamp, stamp - 0.2, None,
+                                                        np.eye(3), position, np.eye(3), None)
+
+                self.assertIsNone(detector._near_gate_anchor(1, 10.0, camera))
+                with patch.object(detector, "_recover_gate1_approach", return_value=None):
+                    prior = list(history)
+                    self.assertIsNone(detect(wrong, 10.0))
+                    self.assertEqual(list(history), prior)
+                    self.assertEqual(detect(correct, 10.2), correct)
+                    self.assertEqual(detect(wrong, 10.4, camera - [0.7, 0, 0]), wrong)
+
+                history.clear()
+                history.extend(prior)
+                self.assertEqual(detect(wrong, 11.0), wrong)
+
     def test_gate2_approach_retry_requires_distinct_recent_images(self):
         detector = PassageDetector()
         frame = np.zeros((16, 16, 3), dtype=np.uint8)
