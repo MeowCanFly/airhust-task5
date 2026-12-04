@@ -109,6 +109,7 @@ class MissionConfig:
     gate2_align_z: float = 1.6
     gate2_visible_cycles: int = 3
     pad_search_dwell: float = 1.0
+    pad_match_tolerance: float = 0.8
     land_ground_z: float = 0.15
     land_stable_duration: float = 1.0
     land_timeout: float = 20.0
@@ -805,8 +806,22 @@ class MissionStateMachine(object):
                     batch.stamp, now, self.config.recognition_timeout):
                 continue
             matches = [item for item in batch.items if item.label == expected]
+            matches = [
+                item for item in matches
+                if any(
+                    math.hypot(item.x - x, item.y - y)
+                    <= self.config.pad_match_tolerance
+                    for x, y in PAD_CANDIDATES
+                )
+            ]
             if matches:
-                self.pad_target = matches[0]
+                self.pad_target = min(
+                    matches,
+                    key=lambda item: math.hypot(
+                        item.x - self.goal.x,
+                        item.y - self.goal.y,
+                    ),
+                )
                 self._transition(States.PAD_APPROACH, now, "Matching pad observed")
                 return
         if self._at_goal():

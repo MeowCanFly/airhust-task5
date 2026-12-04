@@ -19,6 +19,7 @@
     <arg name="gate2_align_z" default="1.6"/>
     <arg name="gate1_visible_cycles" default="3"/>
     <arg name="gate2_visible_cycles" default="3"/>
+    <arg name="pad_match_tolerance" default="0.8"/>
 
     <include file="$(find airhust_complete_mission)/launch/mission.launch">
         <arg name="seed" value="$(arg seed)"/>
@@ -48,5 +49,6 @@
         <param name="gate2_align_z" value="$(arg gate2_align_z)"/>
         <param name="gate1_visible_cycles" value="$(arg gate1_visible_cycles)"/>
         <param name="gate2_visible_cycles" value="$(arg gate2_visible_cycles)"/>
+        <param name="pad_match_tolerance" value="$(arg pad_match_tolerance)"/>
     </node>
 </launch>

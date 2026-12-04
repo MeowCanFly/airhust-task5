@@ -42,7 +42,7 @@ catkin_make run_tests_perception_pointcloud
 catkin_test_results build/test_results/perception_pointcloud
 ```
 
-- `obstacle_extractor_test`：圆柱参数、单侧圆弧、完整刚体变换、纵向分片合并、相邻柱保留、去噪开关、地面/墙体排除、空帧、无效帧和参数校验。
+- `obstacle_extractor_test`：圆柱参数、单侧圆弧、碰撞近距圆柱、完整刚体变换、纵向分片合并、相邻柱保留、去噪开关、地面/墙体排除、空帧、无效帧、管线统计和参数校验。
 - `pointcloud_node_test`：启动无数据、正常帧、空帧、全无效帧、断流和恢复，检查 frame、stamp、数组内容和有效标志。
 
 ### 2026-12-01 虚拟机验收
@@ -156,6 +156,9 @@ headless 启动已经修复；默认 Livox 冷启动、首帧延迟和移动柱�
 - `sensor_xyz`、`sensor_rpy`：Livox 相对 `base_link` 的外参，默认取接口文档的 `(-0.025, 0, 0.13)` 和零旋转。
 - `sensor_frame=laser_livox`：公开 Livox bag 与 mock 均已核对的输入 frame；置空可关闭 frame 检查。
 - `input_timeout=0.40`、`pose_timeout=0.50`：在下游 0.5 s 障碍物超时前主动失效。
+- `min_range=0.05`、`max_range=25.0`：近距离下限只用于排除零距离和自回收点。不要恢复到
+  `0.25`，该值会在机体贴柱时将碰撞邻域内的柱面回波全部过滤掉。节点日志会按
+  `input → finite → range → ROI → voxel → denoised → clusters` 输出各阶段点数。
 - `roi_*`、`ground_z`：map 系柱区和地面高度，不使用 world/map 固定平移代替位姿变换。
 - `voxel_leaf_size=0.03`：比第三关示例更细，避免半径 0.1 m 的柱子被过度降采样。
 - `denoise_enabled=true`：默认启用统计去噪；仅用于对照实验时可关闭。
