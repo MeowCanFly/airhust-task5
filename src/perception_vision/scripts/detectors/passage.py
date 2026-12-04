@@ -353,11 +353,17 @@ class PassageDetector:
             def sample(points):
                 return distances(points, position, corrected)
 
-            scores = self.gate_scores(centers, position, sample)
+            scores = self.gate_scores(centers, position, sample, middle_wall_minimum=5)
             best = int(np.argmax(scores))
             x, lane, z = centers[best]
             score = float(scores[best])
-            if lane == middle or score < 0.70 or gate_score_margin(centers, scores, best) < GATE_MARGIN_MIN:
+            if score < 0.70 or gate_score_margin(centers, scores, best) < GATE_MARGIN_MIN:
+                continue
+            if lane == middle:
+                if (0.80 <= x - position[0] <= 1.55 and abs(position[1] - lane) <= 0.40
+                        and not self._gate_gap_has_wall(centers[best], sample)):
+                    if lane not in matches or score > matches[lane].confidence:
+                        matches[lane] = PassageDetection("gate", 1, (x, lane, z), score)
                 continue
             # The outer part of the wall cannot belong to the opposite opening.
             wall_y = lane + np.sign(middle - lane) * np.linspace(1.57, 2.34, 27)
@@ -368,6 +374,27 @@ class PassageDetector:
                 continue
             if lane not in matches or score > matches[lane].confidence:
                 matches[lane] = PassageDetection("gate", 1, (x, lane, z), score)
+
+        if not matches and abs(position[1] - middle) <= 0.40:
+            hypotheses = []
+            for height_delta in (0.08, 0.14):
+                shifted = position + np.array([0.0, 0.0, height_delta])
+                for correction in GATE1_APPROACH_YAW:
+                    corrected = correction @ rotation
+
+                    def sample(points):
+                        return distances(points, shifted, corrected)
+
+                    scores = self.gate_scores(centers, shifted, sample, middle_wall_minimum=5)
+                    best = int(np.argmax(scores))
+                    x, lane, z = centers[best]
+                    score = float(scores[best])
+                    if (lane == middle and 0.80 <= x - position[0] <= 1.55 and score >= 0.70
+                            and gate_score_margin(centers, scores, best) >= GATE_MARGIN_MIN
+                            and not self._gate_gap_has_wall(centers[best], sample)):
+                        hypotheses.append(PassageDetection("gate", 1, (x, lane, z), score))
+            if hypotheses:
+                matches[middle] = max(hypotheses, key=lambda gate: gate.confidence)
 
         ranked = sorted(matches.values(), key=lambda gate: gate.confidence, reverse=True)
         if not ranked or (len(ranked) > 1 and ranked[0].confidence - ranked[1].confidence < GATE_MARGIN_MIN):
@@ -515,7 +542,7 @@ class PassageDetector:
         silhouette = np.minimum(*sides)
         return np.where(abs(dx) <= 0.18, np.maximum(baseline, silhouette), baseline)
 
-    def gate_scores(self, centers, camera_position, distances):
+    def gate_scores(self, centers, camera_position, distances, *, middle_wall_minimum=10):
         # The outer openings each have one door segment, the middle one has two.
         faces = centers.copy()
         faces[:, 2] = self.offset[2]
@@ -525,15 +552,16 @@ class PassageDetector:
         # y increases to the left when looking along map +x.
         center_y = centers[:, 1]
         left, right = center_y == center_y.max(), center_y == center_y.min()
+        wall_minimum = np.where(left | right, 10, middle_wall_minimum)
         samples = np.column_stack((np.zeros(len(y_samples)), y_samples, np.zeros(len(y_samples))))
         face_scores = []
         for face_x in (-0.1, 0.1):
             edge = distances(faces[:, None, :] + samples + [face_x, 0.0, 0.0])
             pos_wall, pos_gap, neg_wall, neg_gap = np.split(edge, [24, 36, 60], axis=1)
             # Allow for projection error from MAVROS pose and attitude during flight.
-            pos = (visible_mean(np.maximum(0.0, 1.0 - pos_wall / 10.0), pos_wall, 10)
+            pos = (visible_mean(np.maximum(0.0, 1.0 - pos_wall / 10.0), pos_wall, wall_minimum)
                    * visible_mean(pos_gap > 6, pos_gap, 6))
-            neg = (visible_mean(np.maximum(0.0, 1.0 - neg_wall / 10.0), neg_wall, 10)
+            neg = (visible_mean(np.maximum(0.0, 1.0 - neg_wall / 10.0), neg_wall, wall_minimum)
                    * visible_mean(neg_gap > 6, neg_gap, 6))
             face_scores.append(np.where(left, neg, np.where(right, pos, np.minimum(pos, neg))))
 
