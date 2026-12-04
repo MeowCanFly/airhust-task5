@@ -91,7 +91,8 @@ roslaunch mission_control bringup.launch seed:=42 gui:=false interactive:=false
 
 ## 6. 边界与限制
 
-- 三 seed 是任务书随机性门禁，不是所有布局的统计证明；继续扩展 seed 仍需使用新提交证据。
+- 三 seed 是本次提交的内部验收矩阵，不是任务书规定的统计上限，也不是所有布局的统计证明；
+  `#12` 的 10-seed 扩展验收仍未完成，后续扩展必须使用新提交证据。
 - 门加环双项加分未实现，`RETURN_CORRIDOR` 明确禁用。
 - 碰撞为 Gazebo 模型真值离线几何复核，提交评测时仍以评测方碰撞规则为准。
 - 标准 VM 的 PX4、Livox ROS1 underlay 和视觉 Python 依赖是外部前置条件，详见

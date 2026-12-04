@@ -404,7 +404,8 @@ rosbag record -O ~/airhust_eval/seed42/rosbag.bag \
 2. **P1：碰撞统计不是独立 contact sensor。** 当前为 Gazebo 真值离线几何复核，正式扣分仍以评测方判定为准。
 3. **P1：干净环境不是完全自包含。** PX4、Livox ROS1 underlay和视觉 Python 依赖依赖标准 VM；README 已给出安装命令，但仍需预装。
 4. **P1：CI 不含 Gazebo/PX4/真实 Livox。** `.github/workflows/ci.yml` 只做构建、测试和 Livox 消息桩；整机证据来自 VM 实跑。
-5. **P1：三 seed 不是大样本统计。** 当前达到任务书多 seed 门禁，可继续扩展 seed，但不改变本轮 3/3 结果。
+5. **P1：三 seed 不是大样本统计。** 当前完成内部 3-seed 阶段验收，但 `#12` 要求的
+   至少 10-seed 扩展仍未完成；继续扩展不改变本轮 3/3 结果。
 6. **P1：任务书分值口径不一致。** PDF 写四个得分点/180 分，表内五项合计 190；答辩按单项验收陈述。
 7. **P2：`docs/interfaces.md` 的部分早期 VM 实测说明已滞后。** 应以更新后的包 README、`validation.md` 和最终三 seed 证据为准。
 8. **P2：VTK 环境可能产生缺失组件警告。** 本 VM 构建成功，但换机仍可能需要补齐 VTK 开发包。
