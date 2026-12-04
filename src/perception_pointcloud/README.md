@@ -87,6 +87,48 @@ rosbag play --clock ~/airhust_data/pointcloud/seed42-livox.bag < /dev/null
 
 原提交 `957ffe5` 在同一 bag 上有 6 个同柱重复实例，最小重复中心距离约 `0.0162 m`。关闭统计去噪或仅增大聚类距离均降低整体召回，未采用；当前默认保留统计去噪并合并近中心分片。
 
+### 2026-12-04 seed 42 移动过柱区回归
+
+使用 #9 的 `seed42-livox-moving.bag`，大小 98,985,360 bytes，SHA-256 为
+`0982c752b51e7aa8341c41e5f5cc63e5395808076e0a3f4fc1ca6ed0704addbb`。
+主线 `3bdf7e93dea49080099f43b14393371416559d9b` 的 `perception_pointcloud`
+与录包时相同（包内最后实质变更为 `53cfbb4`）。回放必须排除录包内已有障碍输出：
+
+```bash
+rosparam set use_sim_time true
+roslaunch perception_pointcloud pointcloud.launch
+rosbag record -O moving-output.bag /pointcloud/obstacles
+rosbag play seed42-livox-moving.bag --clock --rate 1.0 \
+  --topics /livox/lidar /livox/imu /mavros/local_position/pose \
+  /mavros/state /tf /tf_static
+```
+
+两次同口径实时回放结果：
+
+| 指标 | r2 | r3 |
+| --- | ---: | ---: |
+| 可见柱实例召回（端到端） | `67.8%`（1073/1583） | `66.7%`（1056/1583） |
+| 仅有效输出帧条件召回 | `71.15%`（1073/1508） | `71.35%`（1056/1480） |
+| 中心误差 P95 | `0.1997 m` | `0.2000 m` |
+| 同柱重复实例 / 近距重复对 | `0/0` | `0/0` |
+| 有对应新 stamp 输出的 Livox 帧 | `304/323` | `298/323` |
+| Livox 频率（仿真 / 墙钟） | `10.000 / 10.018 Hz` | `10.000 / 10.020 Hz` |
+| 输出发布频率（仿真 / 墙钟） | `10.064 / 9.998 Hz` | `10.064 / 9.997 Hz` |
+| 最大新扫描输出间隔（仿真 / 墙钟） | `0.206 / 0.215 s` | `0.510 / 0.198 s` |
+
+录包内原输出在相同真值和口径下召回 `53.0%`（839/1583），因此本轮未发现代码回归。
+两轮在仿真 `15.960–17.960 s` 均为最差片段；`16.360 s` 都只匹配 3/8 根可见柱。
+实时回放仍可能因单槽 Livox 回调覆盖而少处理扫描：r3 在
+`12.255000–12.765431 s` 出现 `0.510431 s` 新扫描缺口，节点按 0.4 s 输入超时
+发布 `valid=false, obstacles=[]`，随后恢复有效输出。该现象属于回放吞吐风险，
+不是相对录包原输出的算法回归。
+
+评分口径、逐帧时间戳和两轮日志见
+[#9 交接](https://github.com/MeowCanFly/airhust-task5/issues/9#issuecomment-7416820297)。
+VM 产物位于 `~/airhust_data/pointcloud/issue9_moving_3bdf7e93d/`。本回放不代表默认
+headless 启动已经修复；默认 Livox 冷启动、首帧延迟和移动柱区验收仍由 #46 跟踪，
+待集成组落实 `<always_on>true</always_on>` 后执行。
+
 ### 实时 Gazebo 静态验收
 
 在 VM 中使用 `~/airhust-task5` 启动上游地图，使用 `~/airhust-task5-validation` 运行本包节点。为解决 headless 模式下 Livox 插件不发布的问题，本轮通过仓库外目录 `~/livox_debug_models/livox_mid360` 覆盖模型，仅增加 `<always_on>true</always_on>`，未修改共享地图包。
