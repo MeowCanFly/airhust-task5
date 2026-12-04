@@ -150,11 +150,7 @@ class StateMachineTest(unittest.TestCase):
         for name, pose, vision_fresh, offboard, expected in cases:
             with self.subTest(name=name):
                 machine = focused_machine(States.GATE_CROSS)
-                common_inputs(machine, 10.1, pose=(7.8, -1.9, 1.6))
-                machine.add_passage_targets(PassageBatch(
-                    stamp=10.1, received=10.1, frame_id="map", targets=[]
-                ))
-                update(machine, 10.1)
+                machine._enter_safe_hold("test crossing hold", 10.1)
                 self.assertEqual(machine.state, States.SAFE_HOLD)
                 held_goal = machine.goal
 
@@ -197,11 +193,7 @@ class StateMachineTest(unittest.TestCase):
                 )
                 machine.current_passage_index = 2
                 machine.gate_cross_center = Goal(11.5, -1.5, 1.6)
-                common_inputs(machine, 10.1, pose=(11.1, -0.9, 1.6))
-                machine.add_passage_targets(PassageBatch(
-                    stamp=10.1, received=10.1, frame_id="map", targets=[]
-                ))
-                update(machine, 10.1)
+                machine._enter_safe_hold("test crossing hold", 10.1)
                 self.assertEqual(machine.state, States.SAFE_HOLD)
                 held_goal = machine.goal
 
@@ -873,6 +865,24 @@ class StateMachineTest(unittest.TestCase):
         self.assertEqual(machine.state, States.GATE_CROSS)
         common_inputs(machine, 10.8, pose=(7.8, -2.5, 1.6))
         update(machine, 10.8)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+
+    def test_gate_cross_recenters_without_advancing_then_times_out(self):
+        machine = focused_machine(States.GATE_CROSS)
+        common_inputs(machine, 10.1, pose=(8.0, -2.0, 1.6))
+        machine.add_passage_targets(PassageBatch(
+            stamp=10.1, received=10.1, frame_id="map", targets=[]
+        ))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.GATE_CROSS)
+        self.assertEqual(machine.goal, Goal(8.0, -2.5, 1.6))
+
+        now = (10.1 + machine.config.passage_cross_recenter_timeout + 0.1)
+        common_inputs(machine, now, pose=(8.0, -2.0, 1.6))
+        machine.add_passage_targets(PassageBatch(
+            stamp=now, received=now, frame_id="map", targets=[]
+        ))
+        update(machine, now)
         self.assertEqual(machine.state, States.SAFE_HOLD)
 
     def test_ring_cross_continues_from_committed_center_when_target_hides(self):

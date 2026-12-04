@@ -70,7 +70,8 @@ mission_node.py 发布变化后的 goal/state，并执行服务请求
 | 穿柱时障碍输入无效/超时 | `_update_cross_obstacles()` 进入 SAFE_HOLD |
 | ALIGN 当前门环尚未提交 | 允许固定几何航点搜索；视觉流无效或搜索耗尽则 SAFE_HOLD |
 | ALIGN 已提交门中心 | 不再要求持续可见；视觉流仍须有效，门前对齐到点后进入 CROSS |
-| CROSS 当前门环不可见 | 不更新锁存中心；视觉流仍新鲜时继续有界穿越，横向/高度离窗则 SAFE_HOLD |
+| CROSS 当前门环不可见 | 不更新锁存中心；视觉流仍新鲜时继续有界穿越，横向/高度离窗时暂停前进并回中 |
+| CROSS 回中超过 5 s | 锁存通道仍无法恢复时进入 SAFE_HOLD |
 | QR/PAD 识别输入超时 | `_recognition_stream_usable()` 进入 SAFE_HOLD |
 | 空识别数组 | 属于有效输入；QR 重新计数，PAD_SEARCH 继续搜索 |
 | 同名图片出现在候选区外 | `_pad_item_in_candidate_area()` 拒绝该结果，不更新目标或触发降落 |
