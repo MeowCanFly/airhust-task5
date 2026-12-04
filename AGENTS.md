@@ -39,6 +39,12 @@ roslaunch airhust_complete_mission mission.launch gui:=false interactive:=false
 5. 单次改动保持在一个功能点内。需要大改时先拆成多个 issue，分多个 PR 提交。
 6. 不得提交构建产物、rosbag、数据集和训练输出。只有经过验收的首选模型可以随仓库发布，必须在模型目录记录来源、指标、文件大小和 SHA-256，其他权重继续忽略。
 
+## 跨组仿真数据同步
+
+- 跨组回放、复测和验收所需的 rosbag 及复现附件统一上传到本仓库的 GitHub Release。发布者用 Release 下载链接取回文件并核对 SHA-256，再到对应 Issue 交接。
+- Issue 写明下载链接、SHA-256、代码提交或 PR、seed、仿真时间窗和待复核项，并注明适用的 topic、真值和录制限制。分卷同时提供顺序与拼接后的 SHA-256。
+- 在 Issue 中分别记录可下载、接收方确认校验和复核完成。复测数据更新时发布新附件并记录新校验值，保留旧链接供对照。
+
 ## 提交规范
 
 - commit message 格式 `<type>(<scope>): <描述>`，type 取 feat / fix / docs / refactor / test / chore，scope 用包名
