@@ -24,7 +24,7 @@ struct ExtractorParams
   double ground_z = 0.0;
   double min_point_height = 0.05;
   double max_point_height = 1.65;
-  double min_range = 0.25;
+  double min_range = 0.05;
   double max_range = 25.0;
   double voxel_leaf_size = 0.03;
   bool denoise_enabled = true;
@@ -53,6 +53,18 @@ struct Cylinder
   std::size_t point_count = 0;
 };
 
+struct ExtractionStats
+{
+  std::size_t input_points = 0;
+  std::size_t finite_points = 0;
+  std::size_t range_points = 0;
+  std::size_t roi_points = 0;
+  std::size_t voxel_points = 0;
+  std::size_t denoised_points = 0;
+  std::size_t clusters = 0;
+  std::size_t accepted_obstacles = 0;
+};
+
 class ObstacleExtractor
 {
 public:
@@ -63,7 +75,8 @@ public:
   // Empty input is a valid scan with no obstacles. Non-empty input without any
   // finite XYZ return is malformed and returns false.
   bool extract(const Cloud& sensor_cloud, const Eigen::Affine3f& map_from_sensor,
-               std::vector<Cylinder>& obstacles, std::string& error) const;
+               std::vector<Cylinder>& obstacles, std::string& error,
+               ExtractionStats* stats = nullptr) const;
 
 private:
   ExtractorParams params_;

@@ -113,6 +113,55 @@ TEST(ObstacleExtractor, AppliesFullMapTransform)
   EXPECT_NEAR(0.1, obstacles[0].radius, 0.025);
 }
 
+TEST(ObstacleExtractor, ExtractsCloseRangeCylinderBelowPreviousCutoff)
+{
+  // Every return in this fixture is closer than the old 0.25 m range floor.
+  // The test models the collision-adjacent upper section of a pillar.
+  ExtractorParams params;
+  params.roi_x_min = -0.05;
+  params.roi_x_max = 0.20;
+  params.roi_y_min = -0.10;
+  params.roi_y_max = 0.10;
+  params.ground_z = 0.0;
+  params.min_point_height = 0.02;
+  params.max_point_height = 0.20;
+  params.min_vertical_span = 0.08;
+  params.min_height = 0.05;
+  params.max_height = 0.20;
+
+  Cloud cloud;
+  for (int angle_index = 0; angle_index < 96; ++angle_index)
+  {
+    const double angle = 6.283185307179586 * angle_index / 96.0;
+    for (int level = 0; level < 9; ++level)
+    {
+      pcl::PointXYZI point;
+      point.x = 0.08 + 0.06 * std::cos(angle);
+      point.y = 0.06 * std::sin(angle);
+      point.z = 0.05 + 0.10 * level / 8.0;
+      point.intensity = 50.0;
+      cloud.push_back(point);
+    }
+  }
+
+  ObstacleExtractor extractor(params);
+  std::vector<Cylinder> obstacles;
+  std::string error;
+  ExtractionStats stats;
+  ASSERT_TRUE(extractor.extract(cloud, Eigen::Affine3f::Identity(), obstacles,
+                                error, &stats)) << error;
+  ASSERT_EQ(1u, obstacles.size());
+  EXPECT_NEAR(0.08, obstacles[0].x, 0.01);
+  EXPECT_NEAR(0.0, obstacles[0].y, 0.01);
+  EXPECT_NEAR(0.06, obstacles[0].radius, 0.02);
+  EXPECT_EQ(cloud.size(), stats.input_points);
+  EXPECT_EQ(cloud.size(), stats.finite_points);
+  EXPECT_EQ(cloud.size(), stats.range_points);
+  EXPECT_GT(stats.roi_points, 0u);
+  EXPECT_GT(stats.denoised_points, 0u);
+  EXPECT_EQ(1u, stats.accepted_obstacles);
+}
+
 TEST(ObstacleExtractor, FitsOneSidedCylinderArc)
 {
   Cloud cloud;

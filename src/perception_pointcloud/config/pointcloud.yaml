@@ -17,7 +17,9 @@ roi_y_max: 3.9
 ground_z: 0.0
 min_point_height: 0.05
 max_point_height: 1.65
-min_range: 0.25
+# Keep collision-adjacent pillar returns visible. Zero-range and self returns
+# remain below this floor.
+min_range: 0.05
 max_range: 25.0
 
 # Stage-3 PCL pipeline, with a smaller voxel for 0.1 m-radius columns.

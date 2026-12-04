@@ -166,6 +166,7 @@ private:
 
     mission_msgs::ObstacleArray output;
     std::string error;
+    ExtractionStats stats;
     try
     {
       if (!sensor_frame_.empty() && !msg->header.frame_id.empty() &&
@@ -191,7 +192,7 @@ private:
       cloud.is_dense = false;
 
       std::vector<Cylinder> cylinders;
-      if (!extractor_->extract(cloud, map_from_sensor, cylinders, error))
+      if (!extractor_->extract(cloud, map_from_sensor, cylinders, error, &stats))
         throw std::runtime_error(error);
 
       output.header.stamp = stamp;
@@ -227,15 +228,29 @@ private:
       if (last_logged_valid_ != 1)
         ROS_INFO("pointcloud: valid scan stream established");
       last_logged_valid_ = 1;
-      ROS_INFO_THROTTLE(5.0, "pointcloud: %zu cylinders in latest scan",
-                        output.obstacles.size());
+      ROS_INFO_THROTTLE(
+          2.0,
+          "pointcloud: %zu cylinders, input=%zu finite=%zu range=%zu "
+          "roi=%zu voxel=%zu denoised=%zu clusters=%zu",
+          output.obstacles.size(), stats.input_points, stats.finite_points,
+          stats.range_points, stats.roi_points, stats.voxel_points,
+          stats.denoised_points, stats.clusters);
     }
     else
     {
       if (last_logged_valid_ != 0)
-        ROS_WARN("pointcloud: scan invalid: %s", error.c_str());
+        ROS_WARN("pointcloud: scan invalid: %s (input=%zu finite=%zu range=%zu "
+                 "roi=%zu voxel=%zu denoised=%zu clusters=%zu)",
+                 error.c_str(), stats.input_points, stats.finite_points,
+                 stats.range_points, stats.roi_points, stats.voxel_points,
+                 stats.denoised_points, stats.clusters);
       last_logged_valid_ = 0;
-      ROS_WARN_THROTTLE(2.0, "pointcloud: scan invalid: %s", error.c_str());
+      ROS_WARN_THROTTLE(2.0,
+                        "pointcloud: scan invalid: %s (input=%zu finite=%zu "
+                        "range=%zu roi=%zu voxel=%zu denoised=%zu clusters=%zu)",
+                        error.c_str(), stats.input_points, stats.finite_points,
+                        stats.range_points, stats.roi_points, stats.voxel_points,
+                        stats.denoised_points, stats.clusters);
     }
   }
 
