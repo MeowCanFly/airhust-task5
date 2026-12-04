@@ -20,6 +20,14 @@ GATE1_APPROACH_YAW = tuple(rpy_to_matrix((0.0, 0.0, radians(angle)))
                            for angle in (-3.0, -2.25, -1.5, 1.5, 2.25, 3.0))
 GATE1_CROSS_YAW = np.array([rpy_to_matrix((0.0, 0.0, radians(angle))) for angle in range(-6, 7)])
 GATE2_APPROACH_PITCH = rpy_to_matrix((0.0, radians(-1.30), 0.0))
+GATE2_RETRY_SCORE_MIN = 0.68
+GATE2_ATTITUDE_CORRECTIONS = tuple(
+    tuple(rpy_to_matrix(tuple(map(radians, rpy))) for rpy in group)
+    for group in (
+        ((0.0, -1.0, 2.4), (0.0, -1.0, -2.4)),
+        ((0.9, -1.3, 2.1), (-0.9, -1.3, -2.1)),
+    )
+)
 GATE_GAP_X, GATE_GAP_Y = np.meshgrid(
     np.linspace(-0.23, 0.23, 19), np.linspace(-0.34, 0.34, 29), indexing="ij"
 )
@@ -113,8 +121,10 @@ class PassageDetector:
         if not np.isfinite(matrix).all() or min(matrix[0, 0], matrix[1, 1]) <= 0:
             raise ValueError("passage detection requires calibrated focal lengths")
         map_from_base = quaternion_to_matrix(drone_quaternion)
-        camera_position = np.asarray(drone_position) + map_from_base @ camera_translation
-        map_from_optical = map_from_base @ rpy_to_matrix(camera_rpy) @ OPTICAL_TO_CAMERA
+        drone_position = np.asarray(drone_position)
+        base_from_camera = rpy_to_matrix(camera_rpy)
+        camera_position = drone_position + map_from_base @ camera_translation
+        map_from_optical = map_from_base @ base_from_camera @ OPTICAL_TO_CAMERA
         if not np.isfinite(camera_position).all() or not np.isfinite(map_from_optical).all():
             raise ValueError("passage detection requires a finite camera pose")
 
@@ -151,6 +161,7 @@ class PassageDetector:
             best = int(np.argmax(scores))
             margin = gate_score_margin(centers, scores, best)
             retry = False
+            confirmed_by_track = False
             if index == 2 and image_stamp is not None:
                 distance_to_gate = self.gate2_reference_x - camera_position[0]
                 approaching = 0.95 <= distance_to_gate <= 1.85
@@ -160,8 +171,8 @@ class PassageDetector:
                                   and scores[best] >= GATE_SCORE_MIN and margin >= GATE_MARGIN_MIN)
                 if retry or at_front_limit:
                     shifted_base = map_from_base @ GATE2_APPROACH_PITCH
-                    shifted_position = np.asarray(drone_position) + shifted_base @ camera_translation
-                    shifted_rotation = shifted_base @ rpy_to_matrix(camera_rpy) @ OPTICAL_TO_CAMERA
+                    shifted_position = drone_position + shifted_base @ camera_translation
+                    shifted_rotation = shifted_base @ base_from_camera @ OPTICAL_TO_CAMERA
 
                     def shifted_projection(points):
                         return gate_distances(points, position=shifted_position, rotation=shifted_rotation)
@@ -174,6 +185,25 @@ class PassageDetector:
                     if retry or (same_lane and interior and shifted_scores[shifted_best] >= GATE_SCORE_MIN
                                  and shifted_margin >= GATE_MARGIN_MIN):
                         scores, best, margin = shifted_scores, shifted_best, shifted_margin
+                middle = self.offset[1] - 1.5
+                recent = [(x, lane) for seen, x, lane in self.gate_approach_observations[1]
+                          if 0 < image_stamp - seen <= 0.85]
+                has_middle_track = (len(recent) >= 2
+                                    and all(lane == middle and abs(x - self.gate2_reference_x) <= 0.10
+                                            for x, lane in recent))
+                tracked_approach = (has_middle_track and 0.55 <= distance_to_gate < 0.95
+                                    and scores[best] < GATE_SCORE_MIN)
+                if (image_stamp != previous_stamp
+                        and ((retry and scores[best] < GATE2_RETRY_SCORE_MIN) or tracked_approach)
+                        and edges.any()):
+                    tracked_x = [x for x, _ in recent] if tracked_approach else ()
+                    match = self._retry_gate2_attitude(centers_map, drone_position, map_from_base,
+                                                       camera_translation, base_from_camera,
+                                                       gate_distances, tracked_x)
+                    if match is not None:
+                        scores, best, margin = match
+                        confirmed_by_track = has_middle_track and all(
+                            abs(centers_map[best, 0] - x) <= 0.08 for x, _ in recent)
                 if not retry:
                     self.gate2_approach_observation = None
             gate = None
@@ -182,7 +212,7 @@ class PassageDetector:
                 side_opening = center[1] != self.offset[1] - 1.5
                 if index != 1 or not side_opening or not self._gate_gap_has_wall(center, gate_distances):
                     gate = PassageDetection("gate", index, tuple(center), float(scores[best]))
-            if retry:
+            if retry and not confirmed_by_track:
                 gate = self._confirm_gate2_approach(image_stamp, previous_stamp, gate)
             if image_stamp is not None:
                 gate = self._detect_gate_nearby(index, gate, image_stamp, previous_stamp,
@@ -212,6 +242,36 @@ class PassageDetector:
                     center = (float(x), float(y), float(height))
                     detections.append(PassageDetection("ring", 1, center, confidence))
         return detections
+
+    def _retry_gate2_attitude(self, centers, drone_position, map_from_base, camera_translation,
+                              base_from_camera, distances, tracked_x):
+        middle = self.offset[1] - 1.5
+        # Try both yaw signs without changing roll. If neither fits the image,
+        # allow a small roll correction and test both signs again.
+        for corrections in GATE2_ATTITUDE_CORRECTIONS:
+            matches = []
+            for correction in corrections:
+                corrected_base = map_from_base @ correction
+                position = drone_position + corrected_base @ camera_translation
+                rotation = corrected_base @ base_from_camera @ OPTICAL_TO_CAMERA
+
+                def sample(points):
+                    return distances(points, position, rotation)
+
+                scores = self.gate_scores(centers, position, sample)
+                best = int(np.argmax(scores))
+                x, lane, _ = centers[best]
+                if (lane != middle or abs(position[1] - lane) > 0.40
+                        or abs(x - self.gate2_reference_x) > 0.10
+                        or scores[best] < GATE2_RETRY_SCORE_MIN
+                        or any(abs(x - anchor_x) > 0.08 for anchor_x in tracked_x)):
+                    continue
+                margin = gate_score_margin(self.gate_centers[1], scores, best)
+                if margin >= 0.12 and not self._gate_gap_has_wall(centers[best], sample):
+                    matches.append((scores, best, margin))
+            if matches:
+                return max(matches, key=lambda match: match[0][match[1]])
+        return None
 
     def _gate_approach_reference(self, index, stamp, max_age):
         # Start with two distinct approach images. Their estimates only constrain

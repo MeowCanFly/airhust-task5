@@ -228,6 +228,34 @@ class PassageDetectorTest(unittest.TestCase):
         self.assertIsNone(detect(11.4, x=10.65, retry=False))
         self.assertIsNone(detect(11.6))
 
+    def test_gate2_attitude_retry_checks_current_frame_against_recent_middle_track(self):
+        frame = np.full((32, 32, 3), 120, dtype=np.uint8)
+        frame[:, 16:] = 230
+        intrinsics = [385, 0, 16, 0, 385, 16, 0, 0, 1]
+        for track_lane, repeated, gap_blocked, searches, expected in (
+                (2.5, False, False, 1, [(11.5, 2.5, 1.0)]),
+                (2.5, True, False, 0, []),
+                (3.5, False, False, 0, []),
+                (2.5, False, True, 2, [])):
+            with self.subTest(track_lane=track_lane, repeated=repeated, gap_blocked=gap_blocked):
+                detector = PassageDetector()
+                detector.gate_approach_observations[1].extend(
+                    [(9.6, 11.5, track_lane), (9.8, 11.5, track_lane)])
+                detector.last_image_stamp = 10.0 if repeated else 9.8
+                gate1, low_gate2 = [np.zeros(len(centers)) for centers in detector.gate_centers]
+                corrected = low_gate2.copy()
+                corrected[len(corrected) // 2] = 0.75
+                scores = [gate1, low_gate2] + [corrected, low_gate2] * searches
+
+                with patch.object(detector, "gate_scores", side_effect=scores) as scorer, \
+                        patch.object(detector, "_gate_gap_has_wall", return_value=gap_blocked):
+                    targets = detector.detect(frame, intrinsics, [10.65, 2.5, 2.0],
+                                              [0, 0, 0, 1], [0, 0, -0.1], [0, np.pi / 2, 0],
+                                              image_stamp=10.0)
+                self.assertEqual(scorer.call_count, len(scores))
+                self.assertEqual([g.center for g in targets if (g.kind, g.index) == ("gate", 2)],
+                                 expected)
+
     def test_gate2_front_limit_refines_only_with_unambiguous_same_lane(self):
         detector = PassageDetector()
         frame = np.zeros((16, 16, 3), dtype=np.uint8)
