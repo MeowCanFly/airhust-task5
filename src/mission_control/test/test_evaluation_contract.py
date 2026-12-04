@@ -55,6 +55,8 @@ class CleanCloneLaunchContractTest(unittest.TestCase):
         self.assertEqual(args["interactive"], "false")
         self.assertEqual(args["obstacle_cross_height"], "2.0")
         self.assertEqual(args["gate_search_lane_offset"], "1.0")
+        self.assertEqual(args["gate1_search_z"], "2.28")
+        self.assertEqual(args["gate2_search_z"], "1.6")
 
         mission_args = {
             node.attrib["name"]: node.attrib.get("default")
