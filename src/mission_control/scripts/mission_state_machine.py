@@ -100,9 +100,13 @@ class MissionConfig:
     passage_cross_distance: float = 0.8
     gate1_observe_x: float = 8.05
     gate1_observe_y: float = 2.5
-    gate1_observe_z: float = 2.2
+    gate1_observe_z: float = 1.6
     gate1_align_z: float = 1.6
     gate1_visible_cycles: int = 3
+    gate2_observe_x: float = 10.48
+    gate2_observe_y: float = 2.5
+    gate2_observe_z: float = 2.28
+    gate2_visible_cycles: int = 3
     pad_search_dwell: float = 1.0
     land_ground_z: float = 0.15
     land_stable_duration: float = 1.0
@@ -271,6 +275,7 @@ class MissionStateMachine(object):
         self.passage_visible_count = 0
         self.passage_visible_stamp = None
         self.gate1_alignment_locked = False
+        self.gate2_alignment_locked = False
         self.gate_cross_center = None  # type: Optional[Goal]
 
         # Recovery and MAVROS service bookkeeping.
@@ -542,37 +547,48 @@ class MissionStateMachine(object):
 
     def _update_passage_align(self, now):
         """Track the current visible gate/ring and approach its alignment pose."""
-        observation_pending = self._gate1_observation_pending()
+        observation_pending = self._gate_observation_pending()
+        observation_goal = self._gate_observation_goal()
         target = self._current_passage_target(
             now, allow_untracked=observation_pending
         )
         if target is None:
             if observation_pending and self.state == States.GATE_ALIGN:
-                self._set_goal(Goal(
-                    self.config.gate1_observe_x,
-                    self.config.gate1_observe_y,
-                    self.config.gate1_observe_z,
-                ))
+                self._set_goal(observation_goal)
                 if not self._at_goal():
                     return
                 self._enter_safe_hold(
-                    "Gate 1 is not tracked at the observation point", now
+                    "Gate %d is not tracked at the observation point"
+                    % self.current_passage_index,
+                    now,
                 )
             return
-        if self.config.passage_mode == "gate" and self.current_passage_index == 1:
+        if observation_goal is not None:
             if observation_pending:
-                self._set_goal(Goal(
-                    self.config.gate1_observe_x,
-                    self.config.gate1_observe_y,
-                    self.config.gate1_observe_z,
-                ))
+                self._set_goal(observation_goal)
                 if not self._at_goal():
                     return
-            if self.passage_visible_count < self.config.gate1_visible_cycles:
+            visible_cycles = (
+                self.config.gate1_visible_cycles
+                if self.current_passage_index == 1
+                else self.config.gate2_visible_cycles
+            )
+            if self.passage_visible_count < visible_cycles:
                 return
-            if not self.gate1_alignment_locked:
-                self.gate1_alignment_locked = True
-                self.logs.append(("info", "Gate 1 precise alignment locked"))
+            locked = (
+                self.gate1_alignment_locked
+                if self.current_passage_index == 1
+                else self.gate2_alignment_locked
+            )
+            if not locked:
+                if self.current_passage_index == 1:
+                    self.gate1_alignment_locked = True
+                else:
+                    self.gate2_alignment_locked = True
+                self.logs.append((
+                    "info",
+                    "Gate %d precise alignment locked" % self.current_passage_index,
+                ))
         align_z = target.z
         if (self.config.passage_mode == "gate"
                 and self.current_passage_index == 1):
@@ -614,6 +630,7 @@ class MissionStateMachine(object):
         self.gate_cross_center = None
         if self.current_passage_index == 1:
             self.current_passage_index = 2
+            self.gate2_alignment_locked = False
             self._transition(States.GATE_ALIGN, now, reason)
             return
         self._transition(States.QR_INSPECT, now, reason)
@@ -638,24 +655,46 @@ class MissionStateMachine(object):
             and abs(self.pose.z - center.z) <= self.config.position_z_tolerance
         )
 
-    def _gate1_observation_pending(self):
+    def _gate_observation_goal(self):
+        if self.config.passage_mode != "gate":
+            return None
+        if self.current_passage_index == 1:
+            return Goal(
+                self.config.gate1_observe_x,
+                self.config.gate1_observe_y,
+                self.config.gate1_observe_z,
+            )
+        if self.current_passage_index == 2:
+            return Goal(
+                self.config.gate2_observe_x,
+                self.config.gate2_observe_y,
+                self.config.gate2_observe_z,
+            )
+        return None
+
+    def _gate_observation_pending(self):
         """Require complete XYZ at the observation point before precise alignment."""
-        if (self.config.passage_mode != "gate"
-                or self.current_passage_index != 1 or self.pose is None):
+        goal = self._gate_observation_goal()
+        if goal is None or self.pose is None:
             return False
-        if self.gate1_alignment_locked:
+        locked = (
+            self.gate1_alignment_locked
+            if self.current_passage_index == 1
+            else self.gate2_alignment_locked
+        )
+        if locked:
             return False
         horizontal = math.hypot(
-            self.pose.x - self.config.gate1_observe_x,
-            self.pose.y - self.config.gate1_observe_y,
+            self.pose.x - goal.x,
+            self.pose.y - goal.y,
         )
         if horizontal <= self.config.position_xy_tolerance:
-            return abs(self.pose.z - self.config.gate1_observe_z) > self.config.position_z_tolerance
+            return abs(self.pose.z - goal.z) > self.config.position_z_tolerance
         # Any horizontal miss keeps the observation pending. Crossing the
         # observation x alone must not release precise alignment: the exact
         # alignment point has a different y, and the existing x cutoff let
         # the state machine skip full XYZ arrival (issue #11, 2026-12-04).
-        # Once locked, gate1_alignment_locked suppresses this entirely.
+        # Once locked, the per-gate alignment flag suppresses this entirely.
         return True
 
     def _track_passage_visibility(self, sample, now):
