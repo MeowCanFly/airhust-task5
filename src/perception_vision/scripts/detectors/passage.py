@@ -35,6 +35,9 @@ GATE2_LOW_HYPOTHESES = GATE2_ATTITUDE_HYPOTHESES + tuple(
 )
 GATE2_OBSERVATION_YAW = tuple(rpy_to_matrix((radians(0.9), 0.0, radians(yaw)))
                              for yaw in (-4.0, 4.0))
+GATE2_CROSS_ATTITUDE = tuple(rpy_to_matrix((radians(0.25), radians(-0.55), radians(yaw)))
+                             for yaw in (2.5, -2.5))
+GATE2_CROSS_HYPOTHESES = tuple((height, GATE2_CROSS_ATTITUDE) for height in (0.10, 0.14, 0.06))
 GATE_GAP_X, GATE_GAP_Y = np.meshgrid(
     np.linspace(-0.23, 0.23, 19), np.linspace(-0.34, 0.34, 29), indexing="ij"
 )
@@ -206,22 +209,30 @@ class PassageDetector:
                 observation_approach = (0.66 <= distance_to_gate <= 1.20
                                         and 1.70 <= camera_position[2] - self.offset[2] <= 2.50
                                         and scores[best] < GATE_SCORE_MIN)
+                cross_approach = (0.23 <= distance_to_gate < 0.85
+                                  and camera_position[2] - self.offset[2] <= 1.65
+                                  and scores[best] < GATE_SCORE_MIN)
+                extra_retry = low_approach or observation_approach or cross_approach
                 regular_retry = retry and scores[best] < GATE2_RETRY_SCORE_MIN
                 if (image_stamp != previous_stamp
-                        and (regular_retry or tracked_approach or low_approach or observation_approach)
+                        and (regular_retry or tracked_approach or extra_retry)
                         and edges.any()):
                     standard_search = GATE2_LOW_HYPOTHESES if low_approach else GATE2_ATTITUDE_HYPOTHESES
                     search = standard_search if regular_retry or tracked_approach or low_approach else ()
                     if observation_approach:
                         # Near level flight, the usual nose-down correction can worsen a yaw error.
                         search += ((0.0, GATE2_OBSERVATION_YAW),)
+                    if cross_approach:
+                        # Below the observation height, the lower wall edges
+                        # move together with small height and attitude errors.
+                        search += GATE2_CROSS_HYPOTHESES
                     tracked_x = [x for x, _ in recent] if tracked_approach else ()
                     match = self._retry_gate2_attitude(
                         centers_map, drone_position, map_from_base, camera_translation, base_from_camera,
                         gate_distances, tracked_x, search,
                     )
                     if match is not None:
-                        retry = retry or low_approach or observation_approach
+                        retry = retry or extra_retry
                         scores, best, margin = match
                         confirmed_by_track = has_middle_track and all(
                             abs(centers_map[best, 0] - x) <= 0.08 for x, _ in recent)
@@ -267,8 +278,7 @@ class PassageDetector:
     def _retry_gate2_attitude(self, centers, drone_position, map_from_base, camera_translation,
                               base_from_camera, distances, tracked_x, search):
         middle = self.offset[1] - 1.5
-        # Try both yaw signs without changing roll. If neither fits the image,
-        # allow a small roll correction and test both signs again.
+        # Compare both yaw signs for each height and attitude hypothesis.
         for height, corrections in search:
             matches = []
             for correction in corrections:
