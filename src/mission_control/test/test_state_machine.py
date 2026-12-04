@@ -133,7 +133,7 @@ def focused_machine(state, passage_mode="gate", qr_category="doubao", initial_po
 
 
 class StateMachineTest(unittest.TestCase):
-    def test_gate1_safe_hold_handoff_requires_clearance_and_fresh_inputs(self):
+    def test_gate_safe_hold_handoff_requires_clearance_and_fresh_inputs(self):
         cases = (
             ("clear with fresh empty vision batch", (8.95, -2.5, 1.0), True, True, True, True),
             ("still before gate", (8.55, -2.5, 1.0), True, True, True, False),
@@ -178,6 +178,58 @@ class StateMachineTest(unittest.TestCase):
                 else:
                     self.assertEqual(machine.state, States.SAFE_HOLD)
                     self.assertEqual(machine.current_passage_index, 1)
+                    self.assertEqual(machine.goal, held_goal)
+
+    def test_gate2_safe_hold_handoff_requires_clearance_and_fresh_inputs(self):
+        cases = (
+            ("clear with fresh empty vision batch", (11.8, -1.5, 1.0), True, True, True, True),
+            ("still before gate", (11.6, -1.5, 1.0), True, True, True, False),
+            ("too close to plane", (11.7, -1.5, 1.0), True, True, True, False),
+            ("outside lateral tolerance", (11.8, -1.1, 1.0), True, True, True, False),
+            ("outside height tolerance", (11.8, -1.5, 0.8), True, True, True, False),
+            ("obstacle stream invalid", (11.8, -1.5, 1.0), True, False, True, False),
+            ("vision stream stalled", (11.8, -1.5, 1.0), False, True, True, False),
+            ("offboard lost", (11.8, -1.5, 1.0), True, True, False, False),
+        )
+        for name, pose, vision_fresh, obstacles_valid, offboard, crossed in cases:
+            with self.subTest(name=name):
+                alignment = (10.7, -1.5, 1.0)
+                machine = focused_machine(
+                    States.GATE_ALIGN, initial_pose=alignment
+                )
+                machine.current_passage_index = 2
+                machine._transition(States.GATE_ALIGN, 10.0, "test gate 2 setup")
+                machine.add_passage_targets(passage(10.1, index=2))
+                common_inputs(machine, 10.1, pose=alignment)
+                update(machine, 10.1)
+                self.assertEqual(machine.state, States.GATE_CROSS)
+
+                common_inputs(machine, 10.2, pose=(11.1, -1.5, 1.0))
+                machine.add_passage_targets(
+                    passage(10.2, index=2, visible=False)
+                )
+                update(machine, 10.2)
+                self.assertEqual(machine.state, States.SAFE_HOLD)
+                held_goal = machine.goal
+
+                now = 10.9
+                common_inputs(
+                    machine,
+                    now,
+                    pose=pose,
+                    mode="OFFBOARD" if offboard else "POSCTL",
+                )
+                if vision_fresh:
+                    machine.add_passage_targets(PassageBatch(now, now, "map"))
+                machine.add_obstacles(obstacles(now, valid=obstacles_valid))
+                update(machine, now)
+                if crossed:
+                    self.assertEqual(machine.state, States.QR_INSPECT)
+                    self.assertIsNone(machine.gate_cross_center)
+                    self.assertEqual(machine.goal, Goal(13.0, 0.0, 1.2))
+                else:
+                    self.assertEqual(machine.state, States.SAFE_HOLD)
+                    self.assertEqual(machine.current_passage_index, 2)
                     self.assertEqual(machine.goal, held_goal)
 
     def test_exact_state_contract(self):
