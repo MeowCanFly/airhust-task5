@@ -10,7 +10,9 @@ python src/mission_control/test/test_evaluation_contract.py
 python -m py_compile src/mission_control/scripts/*.py src/mission_control/test/*.py
 ```
 
-结果：状态机与接口边界 44/44 通过，新增验收契约 6/6 通过，合计 50/50。
+结果：状态机与接口边界 47/47 通过，新增验收契约 6/6 通过，合计 53/53；
+上游随机 seed 选择 2/2。Linux VM 全工作区 `catkin_make run_tests` 为
+255 tests、0 errors、0 failures、0 skipped。
 覆盖候选区外同名图片在 PAD_APPROACH 中不得改写目标或触发降落，以及 bringup 一次接入、
 seed 透传、运行依赖声明、Livox `always_on` 和首选 ONNX 文件存在性。Python 编译与
 launch/SDF XML 解析通过。
@@ -25,8 +27,8 @@ catkin_test_results
 roslaunch --nodes mission_control bringup.launch seed:=42 gui:=false interactive:=false
 ```
 
-结果：全工作区 `catkin_make` 通过；mission_control 为 50 tests、0 errors、0 failures、
-0 skipped；`roslaunch --nodes` 成功解析并列出 PX4/SITL、Gazebo spawn、MAVROS、
+前一轮中间候选的全工作区 `catkin_make` 通过；mission_control 为 50 tests、
+0 errors、0 failures、0 skipped；`roslaunch --nodes` 成功解析并列出 PX4/SITL、Gazebo spawn、MAVROS、
 `mission_spawner`、视觉、点云、避障和任务状态机各一个入口。该轮没有启动 Gazebo，
 因此不构成完整任务 ROS mock 或实时仿真通过。随后在确认没有 `gzserver` 运行的前提下执行
 `catkin_make run_tests -j2 && catkin_test_results`，全工作区汇总为 250 tests、
@@ -191,7 +193,8 @@ GATE_ALIGN -> GATE_CROSS -> QR_INSPECT -> PAD_SEARCH -> PAD_APPROACH -> LAND -> 
 0.4012 m，未发现进入柱体投影。原始 Livox 765 帧随通过包发布：
 [seed42-full-pass-raw-livox-4e5bef1-20261205.tar.gz](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/seed42-full-pass-raw-livox-4e5bef1-20261205.tar.gz)，
 SHA-256 `2b3eeed1e2c51b000cab01411360ce3192f18f75c3b3dda16753ad26cca74da2`。
-当前多 seed 验收进度为 1/3，后续为 seed 7、2026。
+该 `4e5bef1` 记录保留为历史架次。最终候选 `b0dbd29` 已另完成三 seed 通过，见
+“三 seed 集成验收（3/3）”。
 
 ### 复现命令
 
@@ -274,7 +277,7 @@ rosparam set /mock_mission_input/invalid_input obstacles
 setpoint feedback 为 20 Hz，位姿/FCU 状态为 20 Hz，
 障碍为 10 Hz，识别与门环为 5 Hz。mock 不连接 Gazebo，不读取任何任务真值。
 
-## 三 seed 集成验收（1/3）
+## 三 seed 集成验收（3/3）
 
 在标准 Linux VM 构建后逐个执行。每个 seed 使用新的进程和独立日志；看到 `DONE` 或终止后，
 先按 `Ctrl-C` 关闭当前 Gazebo/PX4，再启动下一个 seed，不能并行运行：
@@ -297,12 +300,33 @@ grep -E 'LAYOUT seed=| -> |SAFE_HOLD|MISSION ABORT' \
 readlink -f ~/.ros/log/latest
 ```
 
-| seed | LAYOUT 原文 | 状态迁移日志 | 任务完成 | 异常注入结果 |
+| seed | LAYOUT / QR | 状态迁移日志 | 任务完成 | 落点与几何复核 |
 | --- | --- | --- | --- | --- |
-| 42 | 已记录，见 `4e5bef1` 日志/证据包 | `INIT` 至 `DONE` 完整通过 | PASS，75.752 s | 独立 ROS mock 已记录；未混入 live seed |
-| 7 | 待测 | 待测 | 待测 | 待测 |
-| 2026 | 待测 | 待测 | 待测 | 待测 |
+| 42 | 见下方原文；`doubao` | `INIT` 至 `DONE` 完整通过 | PASS，62.051 s ROS | 落点误差 0.145 m；柱体净空 0.597 m；门墙碰撞采样 0 |
+| 7 | 见下方原文；`qianwen` | `INIT` 至 `DONE` 完整通过 | PASS，87.351 s ROS | 落点误差 0.221 m；柱体净空 0.703 m；门墙碰撞采样 0 |
+| 2026 | 见下方原文；`pangu` | `INIT` 至 `DONE` 完整通过 | PASS，68.650 s ROS | 落点误差 0.117 m；柱体净空 0.677 m；门墙碰撞采样 0 |
 
 完整验收要求每次从 INIT 到 DONE，并记录实际 LAYOUT、全部状态迁移、碰撞/中止原因和
-异常注入结果。当前实时点云、视觉、避障和状态机已接入，seed 42 已完成完整主线 PASS；
-seed 7 和 seed 2026 尚未执行，不能把三 seed 门禁标为完成。
+异常注入结果。最终候选 `b0dbd29` 的证据目录：
+
+- seed 42：VM `~/airhust_data/eval/final-b0dbd29-seed42-20261205-060918/`
+- seed 7：VM `~/airhust_data/eval/final-b0dbd29-seed7-20261205-061220/`
+- seed 2026：VM `~/airhust_data/eval/final-b0dbd29-seed2026-20261205-061630/`
+
+每目录包含 `roslaunch.log`、`telemetry.bag`、`rosbag-info.txt` 和
+`state-summary.txt`。三轮状态序列均为
+`INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES -> GATE_ALIGN -> GATE_CROSS ->
+GATE_ALIGN -> GATE_CROSS -> QR_INSPECT -> PAD_SEARCH -> PAD_APPROACH -> LAND -> DONE`。
+落点、柱体净空和门墙碰撞采样来自录包中的 `/gazebo/model_states` 离线几何复核，
+只用于评测断言，不进入生产控制。
+
+本轮不是无异常的理想日志：seed 42 发生过一次短暂 FCU state timeout 并恢复；三 seed
+均覆盖真实视觉失锁/恢复和 `GATE_ALIGN -> GATE_CROSS` 提交路径。最终均到达 `DONE`。
+
+最终 LAYOUT 关键内容（为便于表格阅读压缩空白；数值未改）：
+
+```text
+seed=42 pillars=[(-4.3596,-2.8394),(-8.4112,-3.5138),(-7.2215,-2.8848),(-3.8042,-4.6998),(-8.1659,-1.3992),(-7.3966,-3.8806),(-5.6855,-2.0171),(-5.2287,-5.0723)] doors=[(-0.8886689318343196,2),(2.0,1)] ring=(-0.39,-5.08) qr=doubao pads={'qianwen':-2.0,'doubao':-4.0,'pangu':-6.0}
+seed=7 pillars=[(-7.0501,-1.3087),(-4.3712,-1.7868),(-4.0104,-3.6103),(-8.4127,-4.9867),(-6.0735,-3.4496),(-5.1996,-4.8885),(-6.9281,-4.9296),(-7.1617,-3.3002)] doors=[(-0.052134639390936766,1),(2.0,0)] ring=(-0.82,-4.44) qr=qianwen pads={'qianwen':-2.0,'doubao':-4.0,'pangu':-6.0}
+seed=2026 pillars=[(-3.9895,-2.7579),(-4.6461,-4.9216),(-8.2633,-1.7733),(-7.3467,-3.6621),(-5.7303,-1.2005),(-5.7742,-5.012),(-5.2858,-2.8421),(-6.4505,-3.1978)] doors=[(-0.6805155016294439,2),(2.0,0)] ring=(1.21,-3.87) qr=pangu pads={'doubao':-2.0,'qianwen':-4.0,'pangu':-6.0}
+```

@@ -177,7 +177,8 @@ grep -E 'LAYOUT seed=| -> |SAFE_HOLD|MISSION ABORT' \
   ~/airhust_data/integration/seed42.log
 ```
 
-seed 42 已记录为完整主线 PASS；seed 7 和 seed 2026 仍未验收，三 seed 门禁现在是 1/3。
+最终候选 `b0dbd29` 已完成 seed 42、7、2026 三轮 `INIT -> DONE`；三 seed 门禁为 3/3。
+每轮 LAYOUT、QR、落点误差和几何碰撞复核见 `docs/validation.md`。
 `seed` 默认值为 `-1`：生成器会从系统随机源选择并记录实际正整数种子；显式传非负
 `seed:=N` 才固定布局。评测证据必须记录日志中实际 `LAYOUT seed=...` 原文。
 
