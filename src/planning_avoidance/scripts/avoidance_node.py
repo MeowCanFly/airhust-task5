@@ -210,6 +210,11 @@ class AvoidanceNode(object):
                 "~precise_yaw_states",
                 "GATE_ALIGN,GATE_CROSS,RING_ALIGN,RING_CROSS")).split(",")
             if s.strip())
+        self._cross_yaw_states = frozenset(
+            s.strip() for s in str(rospy.get_param(
+                "~cross_yaw_states", "GATE_CROSS,RING_CROSS")).split(",")
+            if s.strip())
+        self._cross_yaw = float(rospy.get_param("~cross_yaw", 0.0))
         # 导航中距目标水平距离小于该值时冻结偏航为当前航向：
         # 近目标时方位角对小位移极敏感（会摆出 +145° 这类大角度），不再追。
         self._yaw_freeze_dist = float(rospy.get_param("~yaw_freeze_dist", 0.6))
@@ -547,6 +552,8 @@ class AvoidanceNode(object):
           保持当前航向，不再追。
         - 其余：朝向目标方位（原行为）。
         """
+        if state in self._cross_yaw_states:
+            return self._cross_yaw
         if state in self._precise_yaw_states:
             if self._frozen_yaw is None:
                 self._frozen_yaw = self._yaw

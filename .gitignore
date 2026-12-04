@@ -17,6 +17,7 @@ devel/
 install/
 .catkin_workspace
 src/CMakeLists.txt
+tmp/
 
 # python
 __pycache__/

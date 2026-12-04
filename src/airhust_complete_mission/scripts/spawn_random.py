@@ -165,11 +165,23 @@ class Spawner(object):
         return answer, dict(zip(names, (-2.0, -4.0, -6.0)))
 
 
+def select_seed(requested_seed):
+    requested_seed = int(requested_seed)
+    if requested_seed < 0:
+        return random.SystemRandom().randrange(0, 2 ** 31)
+    return requested_seed
+
+
 def main():
     rospy.init_node("mission_spawner")
-    seed = rospy.get_param("~seed", 0)
+    requested_seed = int(rospy.get_param("~seed", -1))
+    seed = select_seed(requested_seed)
     random.seed(seed)
-    rospy.loginfo("随机种子: %s", seed)
+    rospy.loginfo(
+        "随机种子: %s%s",
+        seed,
+        "（启动参数 -1，自动选择）" if requested_seed < 0 else "",
+    )
 
     sp = Spawner()
 

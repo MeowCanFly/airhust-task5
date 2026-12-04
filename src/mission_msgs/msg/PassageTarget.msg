@@ -5,5 +5,5 @@ string KIND_RING=ring
 string kind                  # KIND_GATE 或 KIND_RING
 uint32 index                 # 门按 map x 从小到大为 1/2，方环固定为 1
 geometry_msgs/Pose pose      # map 系通道中心，局部 +x 指向期望通过方向
-bool visible                 # false 时 pose 仅为历史估计，不得用于继续通过
+bool visible                 # false 时 pose 仅为历史估计，不得开始搜索/对齐；稳定观测后的有界 commit 可继续
 float32 confidence           # 0~1
