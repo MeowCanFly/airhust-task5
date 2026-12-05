@@ -44,6 +44,11 @@ class MissionNode(object):
         self.update_rate = float(rospy.get_param("~update_rate_hz", 20.0))
         if self.update_rate <= 0:
             raise ValueError("update_rate_hz must be positive")
+        # The map spawner starts in parallel, so the layout parameters may not
+        # exist yet at init time. Poll gently until they show up; until then
+        # the state machine keeps the fixed fallback observation point.
+        self.layout_gate1_loaded = False
+        self.last_layout_check = None
 
         # These are the only two publishers in the production mission node.
         self.goal_pub = rospy.Publisher(
@@ -86,6 +91,34 @@ class MissionNode(object):
     @staticmethod
     def now():
         return rospy.Time.now().to_sec()
+
+    def try_load_layout_gate1(self, now):
+        """Adopt /mission_layout/gate1_* (map) once the map spawner sets it.
+
+        Registered map parameters only; never Gazebo ground truth. Failure to
+        load keeps the calibrated fixed observation point.
+        """
+        if self.layout_gate1_loaded:
+            return
+        if self.last_layout_check is not None and now - self.last_layout_check < 1.0:
+            return
+        self.last_layout_check = now
+        try:
+            x = rospy.get_param("/mission_layout/gate1_x", None)
+            y = rospy.get_param("/mission_layout/gate1_y", None)
+        except (rospy.ROSException, rospy.ROSInitException):
+            return
+        if x is None or y is None:
+            return
+        with self.lock:
+            accepted = self.machine.set_layout_gate1(x, y)
+        if accepted:
+            self.layout_gate1_loaded = True
+            rospy.loginfo(
+                "First-gate layout loaded: gate1=(%.3f, %.3f) map, "
+                "observe_x = gate1_x - %.2f",
+                x, y, self.machine.config.gate1_observe_offset_x,
+            )
 
     def pose_cb(self, msg):
         sample = PoseSample(
@@ -222,6 +255,7 @@ class MissionNode(object):
         last_state_publish = None
         while not rospy.is_shutdown():
             now = self.now()
+            self.try_load_layout_gate1(now)
             with self.lock:
                 self.machine.update(now)
                 state = self.machine.state

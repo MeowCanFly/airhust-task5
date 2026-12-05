@@ -538,6 +538,62 @@ class StateMachineTest(unittest.TestCase):
         self.assertEqual(machine.state, States.GATE_ALIGN)
         self.assertEqual(machine.goal, Goal(8.05, 2.5, 1.6))
 
+    def test_gate1_layout_overrides_observation_point(self):
+        machine = MissionStateMachine(MissionConfig())
+        machine.current_passage_index = 1
+        # Invalid layout input must be rejected and keep the fixed fallback.
+        self.assertFalse(machine.set_layout_gate1(None, 1.5))
+        self.assertFalse(machine.set_layout_gate1(float("nan"), 1.5))
+        self.assertFalse(machine.set_layout_gate1(9.4479, None))
+        self.assertIsNone(machine.layout_gate1)
+        self.assertEqual(machine._gate_observation_goal(), Goal(8.05, 2.5, 1.6))
+        # seed 7 gate plane (map) at x=9.4479 keeps the validated 0.56 m gap.
+        self.assertTrue(machine.set_layout_gate1(9.4479, 2.5))
+        goal = machine._gate_observation_goal()
+        self.assertAlmostEqual(goal.x, 8.8879, places=6)
+        self.assertEqual(goal.y, 2.5)
+        self.assertEqual(goal.z, 1.6)
+
+    def test_gate1_layout_search_visits_legal_lanes(self):
+        machine = MissionStateMachine(MissionConfig())
+        machine.current_passage_index = 1
+        # seed 42 right-open lane (map y=1.5): first search point is the
+        # actual lane, then the remaining two legal lanes at 1 m spacing.
+        base_x = 8.6113 - 0.56
+        self.assertTrue(machine.set_layout_gate1(8.6113, 1.5))
+        expected = (
+            (0, Goal(base_x, 1.5, 1.6)),
+            (1, Goal(base_x, 2.5, 1.6)),
+            (2, Goal(base_x, 3.5, 1.6)),
+        )
+        for index, goal in expected:
+            machine.gate_search_index = index
+            self.assertEqual(machine._gate_observation_goal(), goal)
+
+    def test_gate1_layout_flows_into_update_goal(self):
+        machine = focused_machine(
+            States.GATE_ALIGN, initial_pose=(6.5, 0.0, 1.2)
+        )
+        machine.set_layout_gate1(9.4479, 2.5)
+        common_inputs(machine, 10.1, pose=(6.5, 0.0, 1.2))
+        machine.add_passage_targets(PassageBatch(
+            stamp=10.1, received=10.1, frame_id="map", targets=[]
+        ))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        goal = machine.goal
+        self.assertAlmostEqual(goal.x, 8.8879, places=6)
+        self.assertEqual(goal.y, 2.5)
+        self.assertEqual(goal.z, 1.6)
+
+    def test_gate2_observation_unaffected_by_layout(self):
+        machine = MissionStateMachine(MissionConfig())
+        machine.current_passage_index = 2
+        self.assertTrue(machine.set_layout_gate1(9.4479, 2.5))
+        self.assertEqual(
+            machine._gate_observation_goal(), Goal(10.48, 2.5, 2.28)
+        )
+
     def test_gate1_observation_waits_for_stable_target_at_hold_point(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 1.6))
         common_inputs(machine, 10.1, pose=(8.05, 2.5, 1.6))

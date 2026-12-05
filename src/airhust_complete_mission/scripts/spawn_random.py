@@ -33,6 +33,34 @@ RING_IN_H = 0.75          # z 方向内径
 RING_TUBE = 0.105
 RING_Z = 1.2
 
+# world -> map 偏移，与 docs/interfaces.md 登记的转换关系一致。
+# 本包拥有世界定义，由本包完成转换后发布 map 坐标，
+# 其他包只消费 map 参数，不读取本文件常量。
+MAP_OFFSET_X = 9.5
+MAP_OFFSET_Y = 4.0
+# 三种门型的通道中心（world y）：左门 y∈[-1,0]、中门 y∈[-2,-1]、右门 y∈[-3,-2]
+DOOR_LANE_WORLD_Y = (-0.5, -1.5, -2.5)
+
+
+def publish_layout_params(seed, doors):
+    """把首门门面 map 坐标登记为 ROS 参数，供 mission_control 计算观测点。
+
+    doors 按 map x 从小到大排列，第一个元素即首门（issue #11, 2026-12-05）。
+    """
+    gate1_x_world, gate1_slot = doors[0]
+    params = (
+        ("/mission_layout/seed", int(seed)),
+        ("/mission_layout/gate1_x", float(gate1_x_world + MAP_OFFSET_X)),
+        ("/mission_layout/gate1_y", float(DOOR_LANE_WORLD_Y[gate1_slot] + MAP_OFFSET_Y)),
+    )
+    for name, value in params:
+        rospy.set_param(name, value)
+    rospy.loginfo(
+        "布局参数(map): %s",
+        {name: round(value, 3) if isinstance(value, float) else value
+         for name, value in params},
+    )
+
 
 def box_sdf(name, size, z_offset=0.0):
     return """<?xml version='1.0'?>
@@ -187,6 +215,7 @@ def main():
 
     pillars = sp.pillars()
     doors = sp.doors()
+    publish_layout_params(seed, doors)
     ring = sp.ring()
     answer, layout = sp.vision()
 
