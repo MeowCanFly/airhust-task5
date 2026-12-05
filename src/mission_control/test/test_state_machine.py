@@ -417,6 +417,90 @@ class StateMachineTest(unittest.TestCase):
         update(machine, 11.0)
         self.assertEqual(machine.state, States.QR_INSPECT)
 
+    def test_safe_hold_recovery_requires_stable_dwell(self):
+        """Recovery inputs must stay clear for the dwell before resuming."""
+        machine = focused_machine(States.QR_INSPECT)
+        machine.config.safe_hold_recovery_dwell = 2.0
+        common_inputs(machine, 10.1, pose=(13.0, 0.0, 1.2))
+        machine.add_recognitions(recognition(10.1, []))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.QR_INSPECT)
+
+        common_inputs(machine, 10.8, pose=(13.0, 0.0, 1.2))
+        update(machine, 10.8)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+
+        # First clear tick opens the dwell window but must not resume yet.
+        common_inputs(machine, 11.0, pose=(13.0, 0.0, 1.2))
+        machine.add_recognitions(recognition(11.0, []))
+        update(machine, 11.0)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+
+        # A stale stream inside the dwell window resets the clock.
+        common_inputs(machine, 11.7, pose=(13.0, 0.0, 1.2))
+        update(machine, 11.7)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+
+        # Stable stream from 11.8 on. 13.0 is only 1.2 s into the dwell (and
+        # would already be 2.0 s past the unreset 11.0 window), so holding
+        # here proves the stale tick really restarted the debounce.
+        for stamp in (11.8, 12.3, 12.8, 13.0, 13.5):
+            common_inputs(machine, stamp, pose=(13.0, 0.0, 1.2))
+            machine.add_recognitions(recognition(stamp, []))
+            update(machine, stamp)
+            self.assertEqual(machine.state, States.SAFE_HOLD)
+
+        common_inputs(machine, 14.0, pose=(13.0, 0.0, 1.2))
+        machine.add_recognitions(recognition(14.0, []))
+        update(machine, 14.0)
+        self.assertEqual(machine.state, States.QR_INSPECT)
+
+    def test_safe_hold_recovery_dwell_zero_keeps_instant_resume(self):
+        """dwell 0.0 preserves the legacy single-tick resume."""
+        machine = focused_machine(States.QR_INSPECT)
+        machine.config.safe_hold_recovery_dwell = 0.0
+        common_inputs(machine, 10.1, pose=(13.0, 0.0, 1.2))
+        machine.add_recognitions(recognition(10.1, []))
+        update(machine, 10.1)
+        common_inputs(machine, 10.8, pose=(13.0, 0.0, 1.2))
+        update(machine, 10.8)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+        common_inputs(machine, 11.0, pose=(13.0, 0.0, 1.2))
+        machine.add_recognitions(recognition(11.0, []))
+        update(machine, 11.0)
+        self.assertEqual(machine.state, States.QR_INSPECT)
+
+    def test_gate_clearance_in_hold_requires_dwell(self):
+        """The gate-cleared confirmation also waits out the recovery dwell."""
+        machine = focused_machine(States.GATE_CROSS)
+        machine.config.safe_hold_recovery_dwell = 1.0
+        common_inputs(machine, 10.1, pose=(7.8, -1.9, 1.6))
+        machine.add_passage_targets(PassageBatch(
+            stamp=10.1, received=10.1, frame_id="map", targets=[]
+        ))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+
+        cleared_pose = (8.95, -2.5, 1.6)
+        for stamp in (11.2, 11.6):
+            common_inputs(machine, stamp, pose=cleared_pose)
+            machine.add_passage_targets(PassageBatch(stamp, stamp, "map"))
+            update(machine, stamp)
+            self.assertEqual(machine.state, States.SAFE_HOLD)
+
+        common_inputs(machine, 12.3, pose=cleared_pose)
+        machine.add_passage_targets(PassageBatch(12.3, 12.3, "map"))
+        update(machine, 12.3)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertEqual(machine.current_passage_index, 2)
+
+    def test_config_dwell_validation(self):
+        """0.0 disables the debounce; negative dwell is rejected."""
+        MissionConfig(safe_hold_recovery_dwell=0.0).validate()
+        MissionConfig(safe_hold_recovery_dwell=2.0).validate()
+        with self.assertRaises(ValueError):
+            MissionConfig(safe_hold_recovery_dwell=-0.1).validate()
+
     def test_invalid_recognition_enters_safe_hold(self):
         machine = focused_machine(States.QR_INSPECT)
         common_inputs(machine, 10.1, pose=(13.0, 0.0, 1.2))
