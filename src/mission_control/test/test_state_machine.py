@@ -594,6 +594,82 @@ class StateMachineTest(unittest.TestCase):
             machine._gate_observation_goal(), Goal(10.48, 2.5, 2.28)
         )
 
+    def test_layout_gate1_from_param_validates_atomic_value(self):
+        # A complete valid layout dict maps to an (x, y) tuple.
+        self.assertEqual(
+            MissionStateMachine.layout_gate1_from_param(
+                {"frame_id": "map", "x": 8.6113, "y": 1.5}
+            ),
+            (8.6113, 1.5),
+        )
+        # Anything incomplete, mistyped, wrong-framed, non-finite, out of
+        # bounds or off the legal lanes must be rejected as a whole.
+        bad_values = (
+            None,
+            "8.6113",
+            [8.6113, 1.5],
+            {"x": 8.6113, "y": 1.5},
+            {"frame_id": "world", "x": 8.6113, "y": 1.5},
+            {"frame_id": "map", "y": 1.5},
+            {"frame_id": "map", "x": 8.6113},
+            {"frame_id": "map", "x": float("nan"), "y": 1.5},
+            {"frame_id": "map", "x": 8.6113, "y": float("inf")},
+            {"frame_id": "map", "x": 4.0, "y": 1.5},
+            {"frame_id": "map", "x": 16.0, "y": 1.5},
+            {"frame_id": "map", "x": 8.6113, "y": 2.0},
+        )
+        for value in bad_values:
+            self.assertIsNone(
+                MissionStateMachine.layout_gate1_from_param(value),
+                msg="should reject %r" % (value,),
+            )
+
+    def test_set_layout_gate1_resets_visibility_counters(self):
+        machine = MissionStateMachine(MissionConfig())
+        # Simulate visible cycles counted at the fixed observation point.
+        machine.passage_visible_key = (1, 8.05, 2.5)
+        machine.passage_visible_count = 2
+        machine.passage_visible_stamp = 12.34
+        # Adopting a layout moves the observation point: the old cycles
+        # belong to different geometry and must not be stitched into the
+        # new point's confirmation (#11 vision review, condition 5).
+        self.assertTrue(machine.set_layout_gate1(9.4479, 2.5))
+        self.assertIsNone(machine.passage_visible_key)
+        self.assertEqual(machine.passage_visible_count, 0)
+        self.assertIsNone(machine.passage_visible_stamp)
+        # Invalid layout must not touch the counters.
+        machine.passage_visible_key = (1, 8.05, 2.5)
+        machine.passage_visible_count = 2
+        machine.passage_visible_stamp = 12.34
+        self.assertFalse(machine.set_layout_gate1(float("nan"), 2.5))
+        self.assertEqual(machine.passage_visible_count, 2)
+
+    def test_gate1_search_point_advance_resets_visibility_counters(self):
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 1.6))
+        common_inputs(machine, 10.1, pose=(8.05, 2.5, 1.6))
+        machine.add_passage_targets(PassageBatch(
+            stamp=10.1, received=10.1, frame_id="map", targets=[]
+        ))
+        update(machine, 10.1)
+        # Two visible cycles counted at search point 1.
+        for stamp in (10.2, 10.3):
+            common_inputs(machine, stamp, pose=(8.05, 2.5, 1.6))
+            machine.add_passage_targets(passage(stamp, index=1, visible=True))
+            update(machine, stamp)
+        self.assertEqual(machine.passage_visible_count, 2)
+        # Timeout at point 1 advances to point 2; the counted cycles must
+        # not survive the switch (#11 vision review, condition 5).
+        now = 10.1 + machine.config.gate_observation_search_timeout + 0.1
+        common_inputs(machine, now, pose=(8.05, 2.5, 1.6))
+        machine.add_passage_targets(PassageBatch(
+            stamp=now, received=now, frame_id="map", targets=[]
+        ))
+        update(machine, now)
+        self.assertEqual(machine.gate_search_index, 1)
+        self.assertEqual(machine.passage_visible_count, 0)
+        self.assertIsNone(machine.passage_visible_key)
+        self.assertIsNone(machine.passage_visible_stamp)
+
     def test_gate1_observation_waits_for_stable_target_at_hold_point(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 1.6))
         common_inputs(machine, 10.1, pose=(8.05, 2.5, 1.6))

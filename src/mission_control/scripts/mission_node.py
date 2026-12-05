@@ -93,10 +93,16 @@ class MissionNode(object):
         return rospy.Time.now().to_sec()
 
     def try_load_layout_gate1(self, now):
-        """Adopt /mission_layout/gate1_* (map) once the map spawner sets it.
+        """Adopt the atomic /mission_layout/gate1 (map) once the spawner sets it.
 
-        Registered map parameters only; never Gazebo ground truth. Failure to
-        load keeps the calibrated fixed observation point.
+        Registered map parameter only; never Gazebo ground truth. The value
+        is validated as one complete layout version (frame, finiteness,
+        bounds, legal lane); a missing parameter keeps polling, an invalid
+        one is rejected once and the calibrated fixed observation point is
+        kept — defaults are never mixed with a partial layout (issue #11
+        vision review 2026-12-05, conditions 2/4). The layout is adopted
+        once and never re-read afterwards, so no hot update can move the
+        observation point mid-flight (condition 4).
         """
         if self.layout_gate1_loaded:
             return
@@ -104,12 +110,21 @@ class MissionNode(object):
             return
         self.last_layout_check = now
         try:
-            x = rospy.get_param("/mission_layout/gate1_x", None)
-            y = rospy.get_param("/mission_layout/gate1_y", None)
+            value = rospy.get_param("/mission_layout/gate1", None)
         except (rospy.ROSException, rospy.ROSInitException):
             return
-        if x is None or y is None:
+        if value is None:
             return
+        parsed = self.machine.layout_gate1_from_param(value)
+        if parsed is None:
+            self.layout_gate1_loaded = True
+            rospy.logwarn(
+                "Invalid /mission_layout/gate1=%s; keeping fixed fallback "
+                "observation point",
+                value,
+            )
+            return
+        x, y = parsed
         with self.lock:
             accepted = self.machine.set_layout_gate1(x, y)
         if accepted:
