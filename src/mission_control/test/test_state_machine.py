@@ -1256,16 +1256,17 @@ class StateMachineTest(unittest.TestCase):
         self.assertIsNone(machine.gate_cross_center)
         self.assertEqual(machine.gate_search_index, 0)
 
-        # Recovery must not resume the abandoned GATE_CROSS. It requires a
-        # fresh visible gate and returns to GATE_ALIGN for a new commit.
-        for stamp in (11.0, 11.2, 11.4):
-            common_inputs(machine, stamp, pose=(8.0, -2.2, 1.6))
-            machine.add_passage_targets(passage(
-                stamp, kind="gate", index=1, visible=True
-            ))
-            update(machine, stamp)
+        # Recovery must not resume the abandoned GATE_CROSS. A fresh valid
+        # stream is sufficient to return to GATE_ALIGN, where the normal
+        # six-point search can reacquire a gate hidden from the hold position.
+        common_inputs(machine, 11.0, pose=(8.0, -2.2, 1.6))
+        machine.add_passage_targets(PassageBatch(
+            stamp=11.0, received=11.0, frame_id="map", targets=[]
+        ))
+        update(machine, 11.0)
         self.assertEqual(machine.state, States.GATE_ALIGN)
         self.assertFalse(machine.gate1_alignment_locked)
+        self.assertFalse(machine.realign_after_cross)
 
     def test_ring_cross_continues_from_committed_center_when_target_hides(self):
         machine = focused_machine(States.RING_CROSS, passage_mode="ring")
@@ -1298,8 +1299,8 @@ class StateMachineTest(unittest.TestCase):
         self.assertIsNone(machine.gate_cross_center)
 
         common_inputs(machine, 11.0, pose=(10.7, -1.5, 1.6))
-        machine.add_passage_targets(passage(
-            11.0, kind="gate", index=2, visible=True
+        machine.add_passage_targets(PassageBatch(
+            stamp=11.0, received=11.0, frame_id="map", targets=[]
         ))
         update(machine, 11.0)
         self.assertEqual(machine.state, States.GATE_ALIGN)

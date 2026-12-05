@@ -313,6 +313,11 @@ class MissionStateMachine(object):
         # package via /mission_layout/* (None keeps the fixed fallback).
         self.layout_gate1 = None  # type: Optional[tuple]
         self.gate_cross_center = None  # type: Optional[Goal]
+        # Set when SAFE_HOLD was entered because an active crossing left its
+        # lateral/height window. A fresh, valid but empty passage stream may
+        # resume the normal alignment search even if the gate is not visible
+        # from the hold position.
+        self.realign_after_cross = False
 
         # Recovery and MAVROS service bookkeeping.
         self.resume_state = None
@@ -819,6 +824,7 @@ class MissionStateMachine(object):
         self.gate_search_index = 0
         self.gate_observation_since = None
         self.gate_search_lane_hint = None
+        self.realign_after_cross = True
         self._reset_passage_visibility()
         self._enter_safe_hold(reason, now)
         if self.state != States.SAFE_HOLD:
@@ -1307,22 +1313,22 @@ class MissionStateMachine(object):
                 if self.gate_cross_center is None:
                     blockers.append("committed gate center")
             else:
-                valid_target = (
-                    stream_usable
-                    and any(
+                if not stream_usable:
+                    blockers.append("fresh passage stream")
+                elif not self.realign_after_cross:
+                    valid_target = any(
                         target.kind == kind
                         and target.index == self.current_passage_index
                         and target.visible
                         for target in sample.targets
                     )
-                )
-                if not valid_target:
-                    blockers.append("fresh visible passage target")
-                if (self.resume_state == States.GATE_ALIGN
-                        and self.current_passage_index == 1
-                        and self.passage_visible_count
-                        < self.config.gate1_visible_cycles):
-                    blockers.append("stable gate/1 visibility")
+                    if not valid_target:
+                        blockers.append("fresh visible passage target")
+                    if (self.resume_state == States.GATE_ALIGN
+                            and self.current_passage_index == 1
+                            and self.passage_visible_count
+                            < self.config.gate1_visible_cycles):
+                        blockers.append("stable gate/1 visibility")
         if self.resume_state in RECOGNITION_STATES:
             sample = self.latest_recognition
             if (sample is None or not sample.valid or not self._fresh(
@@ -1425,6 +1431,8 @@ class MissionStateMachine(object):
             self.recovery_ready_since = None
         self.state = new_state
         self.state_since = now
+        if new_state != States.SAFE_HOLD:
+            self.realign_after_cross = False
         self.state_version += 1
         self.logs.append(("info", "%s -> %s: %s" % (old_state, new_state, reason)))
 

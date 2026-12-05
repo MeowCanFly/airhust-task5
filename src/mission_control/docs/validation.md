@@ -455,3 +455,19 @@ seed 2 在最终 main 复跑时未到 map jump：首门六点搜索在 82.05 s �
 途中可见提示后重定向、计数清零、完整 XYZ 到点和重新锁存用例）；评测契约 6/6、
 Python 3.8 AST、py_compile、`git diff --check` 通过。VM 构建、seed 2 复飞与 CI
 待执行。
+
+### 2026-12-05 补充：越窗保持后允许空 passage 流回到搜索
+
+在上述修复的最终 main `2f96ef7` 上复跑 seed 2，首门 GATE_CROSS 在 59.80 s
+越窗进入 SAFE_HOLD，并正确记录将重对齐 gate/1；但安全位置已经看不到门，旧恢复
+blocker 仍要求“新鲜可见目标”，因此 15 s 后 ABORT。该次失败排除了原始 map jump
+错误，暴露的是恢复门槛仍过严。
+
+修正：仅对“穿门越窗而进入 SAFE_HOLD”的恢复路径，要求 passage 数组仍新鲜且 valid；
+数组可为空。满足后直接回 `GATE_ALIGN`，由正常观测点与六点几何搜索重新找门。
+普通 SAFE_HOLD 恢复仍要求新鲜可见目标；passage 流超时/无效仍阻塞，15 s 后 ABORT。
+该差异由一次性 `realign_after_cross` 标记承载，离开 SAFE_HOLD 时清除，故不会放宽
+其他阶段的安全语义。
+
+输入 = mock 单测数据，seed 不适用。状态机 60/60、评测契约 6/6、Python 3.8 AST、
+py_compile、`git diff --check` 通过。VM 构建与 seed 2/6 整机复飞待执行。
