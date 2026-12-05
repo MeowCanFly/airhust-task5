@@ -134,6 +134,10 @@ class PassageDetectorTest(unittest.TestCase):
                     any(g.kind == "gate" and g.index == 2 for g in targets),
                     expected,
                 )
+                self.assertEqual(
+                    len(detector.gate_approach_observations[1]),
+                    int(expected),
+                )
 
     def test_center_gate_on_sitl_approach_with_live_pose(self):
         frame = cv2.imread(str(TEST_DIR / "data/passage_gate2_sitl.png"))
