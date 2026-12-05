@@ -991,6 +991,58 @@ class StateMachineTest(unittest.TestCase):
         self.assertEqual(machine.goal, Goal(8.05, 2.5, 1.6))
         self.assertFalse(machine.gate1_alignment_locked)
 
+    def test_gate1_stable_sighting_redirects_observation_lane(self):
+        machine = focused_machine(
+            States.GATE_ALIGN, initial_pose=(8.20, 1.95, 1.58)
+        )
+        machine.set_layout_gate1(8.592, 2.5)
+
+        def visible_gate(stamp):
+            return PassageBatch(
+                stamp=stamp,
+                received=stamp,
+                frame_id="map",
+                targets=[PassageItem(
+                    kind="gate",
+                    index=1,
+                    visible=True,
+                    confidence=0.8,
+                    x=8.64,
+                    y=2.5,
+                    z=1.0,
+                    orientation=(0.0, 0.0, 0.0, 1.0),
+                )],
+            )
+
+        for stamp in (10.1, 10.2, 10.3):
+            common_inputs(machine, stamp, pose=(8.20, 1.95, 1.58))
+            machine.add_passage_targets(visible_gate(stamp))
+            update(machine, stamp)
+
+        # Stable sighting redirects only the observation goal. It does not
+        # bypass the full-XYZ hold requirement or lock the crossing center.
+        self.assertEqual(machine.gate_search_lane_hint, (1, 2.5))
+        self.assertEqual(machine.goal, Goal(8.032, 2.5, 1.6))
+        self.assertEqual(machine.passage_visible_count, 0)
+        self.assertFalse(machine.gate1_alignment_locked)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+
+        common_inputs(machine, 10.4, pose=(8.20, 1.95, 1.58))
+        machine.add_passage_targets(PassageBatch(
+            stamp=10.4, received=10.4, frame_id="map", targets=[]
+        ))
+        update(machine, 10.4)
+        self.assertEqual(machine.goal, Goal(8.032, 2.5, 1.6))
+
+        for stamp in (10.5, 10.6, 10.7):
+            common_inputs(machine, stamp, pose=(8.032, 2.5, 1.6))
+            machine.add_passage_targets(visible_gate(stamp))
+            update(machine, stamp)
+        self.assertTrue(machine.gate1_alignment_locked)
+        self.assertIsNone(machine.gate_search_lane_hint)
+        self.assertEqual(machine.state, States.GATE_CROSS)
+        self.assertEqual(machine.gate_cross_center, Goal(8.64, 2.5, 1.6))
+
     def test_gate1_visible_cycles_require_distinct_stamps(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 1.6))
         common_inputs(machine, 10.1, pose=(8.05, 2.5, 1.6))
@@ -1204,16 +1256,17 @@ class StateMachineTest(unittest.TestCase):
         self.assertIsNone(machine.gate_cross_center)
         self.assertEqual(machine.gate_search_index, 0)
 
-        # Recovery must not resume the abandoned GATE_CROSS. It requires a
-        # fresh visible gate and returns to GATE_ALIGN for a new commit.
-        for stamp in (11.0, 11.2, 11.4):
-            common_inputs(machine, stamp, pose=(8.0, -2.2, 1.6))
-            machine.add_passage_targets(passage(
-                stamp, kind="gate", index=1, visible=True
-            ))
-            update(machine, stamp)
+        # Recovery must not resume the abandoned GATE_CROSS. A fresh valid
+        # stream is sufficient to return to GATE_ALIGN, where the normal
+        # six-point search can reacquire a gate hidden from the hold position.
+        common_inputs(machine, 11.0, pose=(8.0, -2.2, 1.6))
+        machine.add_passage_targets(PassageBatch(
+            stamp=11.0, received=11.0, frame_id="map", targets=[]
+        ))
+        update(machine, 11.0)
         self.assertEqual(machine.state, States.GATE_ALIGN)
         self.assertFalse(machine.gate1_alignment_locked)
+        self.assertFalse(machine.realign_after_cross)
 
     def test_ring_cross_continues_from_committed_center_when_target_hides(self):
         machine = focused_machine(States.RING_CROSS, passage_mode="ring")
@@ -1246,8 +1299,8 @@ class StateMachineTest(unittest.TestCase):
         self.assertIsNone(machine.gate_cross_center)
 
         common_inputs(machine, 11.0, pose=(10.7, -1.5, 1.6))
-        machine.add_passage_targets(passage(
-            11.0, kind="gate", index=2, visible=True
+        machine.add_passage_targets(PassageBatch(
+            stamp=11.0, received=11.0, frame_id="map", targets=[]
         ))
         update(machine, 11.0)
         self.assertEqual(machine.state, States.GATE_ALIGN)
