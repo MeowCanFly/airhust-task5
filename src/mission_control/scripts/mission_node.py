@@ -49,7 +49,7 @@ class MissionNode(object):
         # the state machine keeps the fixed fallback observation point.
         self.layout_gate1_loaded = False
         self.last_layout_check = None
-        self.layout_run_id = str(rospy.get_param("/run_id", ""))
+        self.layout_run_id = ""
 
         # These are the only two publishers in the production mission node.
         self.goal_pub = rospy.Publisher(
@@ -116,15 +116,39 @@ class MissionNode(object):
             return
         if value is None:
             return
-        parsed = self.machine.layout_gate1_from_param(
-            value, expected_run_id=self.layout_run_id
+        if not self.layout_run_id:
+            try:
+                self.layout_run_id = str(rospy.get_param("/run_id", ""))
+            except (rospy.ROSException, rospy.ROSInitException):
+                return
+        if not self.layout_run_id:
+            rospy.logwarn_throttle(
+                5.0,
+                "Cannot validate /mission_layout/gate1 without /run_id; "
+                "keeping the fixed fallback while waiting",
+            )
+            return
+        status, parsed = self.machine.layout_gate1_status(
+            value, self.layout_run_id
         )
-        if parsed is None:
+        if status == "wait":
+            # A reused ROS master can briefly expose the previous launch's
+            # payload before mission_spawner clears it. This is not an invalid
+            # current-run layout, so keep polling instead of locking fallback.
+            return
+        if status == "invalid":
             self.layout_gate1_loaded = True
             rospy.logwarn(
                 "Invalid /mission_layout/gate1=%s; keeping fixed fallback "
                 "observation point",
                 value,
+            )
+            return
+        if status != "ready" or parsed is None:
+            rospy.logerr_throttle(
+                5.0,
+                "Unexpected /mission_layout/gate1 validation status: %s",
+                status,
             )
             return
         x, y = parsed

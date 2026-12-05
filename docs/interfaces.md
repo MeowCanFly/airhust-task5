@@ -38,12 +38,15 @@
   避免"新 x + 旧 y"读取窗口），并在启动时先删除上一轮参数；`mission_control` 要求
   dict 的 `run_id` 与当前 `/run_id` 一致，避免复用 ROS master 时读到陈旧布局。采纳后
   不再重读，飞行中无热更新。
+- 读到旧 run ID 或当前 `/run_id` 尚不可用时，视为"本轮布局尚未到达"并继续轮询，
+  不得永久锁死 fallback；只有当前 run ID 已匹配但内容非法时，才在本轮锁定完整固定
+  观测点并记录 warn。
 - `mission_control` 仅用该参数计算首门观测点 `(gate1_x - gate1_observe_offset_x,
   gate1_y, gate1_observe_z)`；禁止用它生成/修正 `PassageTarget.pose`、产生
   `visible=true`、替代图像门中心或绕过 kind/index 与错侧检查。
 - 参数缺失：回落固定观测点 `gate1_observe_x/y/z`，行为与 2026-12-05 之前的版本一致。
-- 参数存在但非法（非 dict、frame 非 `map`、run ID 不属于本轮、NaN/inf、越界、
-  非合法门道）：整体拒绝并记录 warn 日志，回落完整固定观测点，**不与默认值混用**。
+- 当前轮参数存在但非法（非 dict、frame 非 `map`、NaN/inf、越界、非合法门道）：
+  整体拒绝并记录 warn 日志，回落完整固定观测点，**不与默认值混用**。
 - 观测点从固定值切到布局值、或在六个搜索航点间切换时，必须清空可见周期计数
   （`passage_visible_key/count/stamp`），旧点可见帧不得拼接进新点确认。
 - 这些参数是地图包登记的几何目标，不是 Gazebo 真值读取通道，也不得写入答辩用的

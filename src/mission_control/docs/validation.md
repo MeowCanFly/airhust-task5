@@ -362,6 +362,7 @@ seed 2026 → (8.8195, 1.50)）。
 - **原子参数**：`mission_spawner` 改为一次性写入 `/mission_layout/gate1`（单参数 dict
   `{"frame_id":"map","x":…,"y":…,"run_id":…}`），消除分写两参数的"新 x + 旧 y"
   读取窗口；启动时先删除上一轮参数，dict 用本轮 roslaunch `/run_id` 绑定版本；
+  旧 run ID 或 `/run_id` 暂不可用时继续轮询，当前轮 payload 非法时才锁定完整 fallback；
   `mission_control` 读单参数并用纯函数 `layout_gate1_from_param` 校验
   （frame=`map`、有限、x∈[5,15]、y 为 1.5/2.5/3.5 门道 ±0.1），非法整体拒绝并记
   warn 日志，回落完整固定观测点，不与默认值混用。采纳后不再重读，无飞行中热更新。
@@ -369,8 +370,9 @@ seed 2026 → (8.8195, 1.50)）。
   显式清空 `passage_visible_key/count/stamp`，旧观测点的可见帧不得拼接进新点确认。
 
 输入 = mock 单测数据，seed 不适用。本地 `python3
-src/mission_control/test/test_state_machine.py` 共 54/54 通过（新增 3 项：原子参数
-校验含 12 组负例、采纳布局清空计数且非法输入不清、搜索航点切换清空计数）；
+src/mission_control/test/test_state_machine.py` 共 55/55 通过（新增 4 项：原子参数
+校验含负例、旧 run 先到后本轮合法值仍可采纳、采纳布局清空计数/搜索索引且非法输入不清、
+搜索航点切换清空计数）；
 `test_spawn_seed.py` 4/4 通过（单参数原子 payload、run ID 绑定和启动清除旧值）；
 评测契约 6/6、Python 3.8 AST、py_compile、launch XML、`git diff --check` 通过。
 **未执行** `catkin_make`、ROS mock 与 seed 42/7/2026 整机复飞（本地无 ROS/Gazebo），

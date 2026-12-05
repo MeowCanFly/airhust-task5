@@ -111,7 +111,11 @@ class CleanCloneLaunchContractTest(unittest.TestCase):
             node_source,
         )
         self.assertIn(
-            "expected_run_id=self.layout_run_id",
+            "layout_gate1_status(",
+            node_source,
+        )
+        self.assertIn(
+            "self.layout_run_id",
             node_source,
         )
 
