@@ -476,4 +476,16 @@ VM 联合修复已完成 `catkin_make`，`mission_control` 67/67 测试通过。
 GATE_CROSS，73.75 s 进入 QR_INSPECT，92.85 s DONE，无 SAFE_HOLD/ABORT。
 录包 91.5 MB，SHA-256
 `f490edf57d092fa464c1b039045afab7d7852f5619e670308f76a21656b3c5bf`。
-仍需最终 CI 与 seed 42/7/2026 回归。
+
+随后同步已合入的视觉第二门修复（main `27b776b`），在最终候选 `b8afaae`
+串行回归核心三 seed：
+
+- seed 42：69.60 s DONE；首门 hint 在 30.85 s 实际触发；
+- seed 7：73.50 s DONE；
+- seed 2026：75.45 s DONE；首门 hint 在 32.00 s 实际触发；视觉 #113 生效后
+  两门无 SAFE_HOLD。
+
+最终最小遥测位于 VM `~/airhust_data/final-10seed-b8afaae/seed{42,7,2026}-*`。
+`b8afaae` CI 通过。视觉组对 seed 42/7/2026/2 的发布链审计均无序号、重复 stamp
+或发布缺口；seed 2 原图包与审计已上传 Release。10-seed 扩展未在最终首门修复后
+全量重跑，#12 的 10-seed 要求仍单独开放，不以 3-seed PASS 扩大统计结论。
