@@ -752,7 +752,7 @@ class MissionStateMachine(object):
             return
         if (abs(self.pose.y - center.y) > self.config.passage_cross_lateral_tolerance
                 or abs(self.pose.z - center.z) > self.config.position_z_tolerance):
-            self._enter_safe_hold(
+            self._retry_passage_alignment(
                 "Passage crossing left the committed lateral/height window",
                 now,
             )
@@ -778,6 +778,39 @@ class MissionStateMachine(object):
             self._transition(States.GATE_ALIGN, now, reason)
             return
         self._transition(States.QR_INSPECT, now, reason)
+
+    def _retry_passage_alignment(self, reason, now):
+        """Leave an unsafe crossing at a hold point, then re-align from scratch.
+
+        A held pose outside the committed crossing window cannot satisfy the
+        normal GATE_CROSS recovery blockers, so resuming the old crossing
+        would deadlock until ABORT. Discard the committed path, require a
+        fresh visible target, and recover into the alignment state instead.
+        """
+        if self.current_passage_index == 1:
+            self.gate1_alignment_locked = False
+        else:
+            self.gate2_alignment_locked = False
+        self.gate_cross_center = None
+        self.gate_search_index = 0
+        self.gate_observation_since = None
+        self._reset_passage_visibility()
+        self._enter_safe_hold(reason, now)
+        if self.state != States.SAFE_HOLD:
+            return
+        self.resume_state = (
+            States.GATE_ALIGN
+            if self.config.passage_mode == "gate"
+            else States.RING_ALIGN
+        )
+        self.logs.append((
+            "info",
+            "SAFE_HOLD recovery will re-align %s/%d"
+            % (
+                "gate" if self.config.passage_mode == "gate" else "ring",
+                self.current_passage_index,
+            ),
+        ))
 
     def _gate_cleared_in_hold(self, now):
         """Confirm gate clearance using the center saved at alignment."""

@@ -402,3 +402,36 @@ py_compile、launch XML、`git diff --check` 通过。
 ROS/Gazebo），以 CI 与 VM 实飞为准。注意：去抖改变门 2 失锁场景的恢复时序，
 三 seed 复跑前应先在 VM 验证 seed 2026 的振荡是否被抑制（预期振荡循环数
 显著减少；若视觉持续不可用仍应 15 s ABORT）。
+
+### 2026-12-05 补充：越窗后重新对齐，避免 SAFE_HOLD 死锁
+
+10-seed 扩展首轮（`main@7b10a50`）中，seed 6 在首门 `GATE_CROSS` 因横向/高度
+越窗进入 `SAFE_HOLD` 后，安全保持目标来自当前位置；恢复条件又要求回到原锁存
+穿越窗口，因此窗外保持无法自行恢复，15 s 后 ABORT。其他 seed 也有越窗后靠惯性
+短暂回到窗口才恢复的情况，说明该失败受动力学非确定性影响。
+
+修正：`GATE_CROSS`/`RING_CROSS` 一旦检测横向或高度越窗，立即放弃旧穿越锁存，
+清除可见周期与搜索索引，在当前安全位置进入 `SAFE_HOLD`，并把恢复目标改为当前门的
+`GATE_ALIGN`/`RING_ALIGN`。恢复必须取得新鲜当前门/环目标；首门仍要求 3 个不同
+时间戳，之后重新完成 XYZ 对齐和锁存才可再次穿越。持续无目标或输入不可用仍在
+15 s 后 ABORT，不通过扩宽横向窗口或“窗外续走”降低安全标准；目标、状态和 topic
+接口均未变化。
+
+输入 = mock 单测数据，seed 不适用。`test_state_machine.py` 60/60 通过（新增门 2
+越窗回对齐用例，并扩展门 1 越窗恢复、普通 SAFE_HOLD 恢复和 gate-cleared 去抖回归）；
+`test_evaluation_contract.py` 6/6、Python 3.8 AST、py_compile、`git diff --check`
+通过。
+
+VM 同一提交已完成 `catkin_make`，`mission_control` 66/66 测试通过。整机串行结果：
+
+- seed 6：90.15 s DONE，无 SAFE_HOLD/ABORT，动态 gate/1=(9.322, 2.500)。
+- seed 42：64.70 s DONE，动态 gate/1=(8.611, 1.500)。
+- seed 7：105.15 s DONE，动态 gate/1=(9.448, 2.500)。gate/2 在 70.70 s
+  越窗进入 SAFE_HOLD，70.702 s 记录将重对齐 gate/2，79.55 s 回 GATE_ALIGN，
+  83.90 s 重新进入 GATE_CROSS，91.50 s 越门。
+- seed 2026：109.90 s DONE，动态 gate/1=(8.819, 1.500)。两门分别在
+  38.05 s、66.65 s 越窗，均按“重对齐 gate/1 / gate/2”路径恢复，再完成穿越；
+  106.85 s 进入 LAND，109.90 s DONE。
+
+三 seed 录包保存在 VM `~/airhust_data/gate-cross-realign/seed{42,7,2026}-three-*`。
+CI 通过后方可合入；合入后还需在最终 main 上重跑 10-seed 扩展。
