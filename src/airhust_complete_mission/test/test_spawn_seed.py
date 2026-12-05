@@ -16,6 +16,22 @@ def load_spawner_module():
     rospy = types.ModuleType("rospy")
     rospy.Publisher = object
     rospy.ServiceProxy = object
+    rospy.ROSException = Exception
+    rospy._params = {}
+
+    def get_param(name, default=None):
+        return rospy._params.get(name, default)
+
+    def set_param(name, value):
+        rospy._params[name] = value
+
+    def delete_param(name):
+        rospy._params.pop(name, None)
+
+    rospy.get_param = get_param
+    rospy.set_param = set_param
+    rospy.delete_param = delete_param
+    rospy.loginfo = lambda *args, **kwargs: None
 
     gazebo_msgs = types.ModuleType("gazebo_msgs")
     gazebo_srv = types.ModuleType("gazebo_msgs.srv")
@@ -73,6 +89,36 @@ class SpawnSeedTest(unittest.TestCase):
         self.assertIsInstance(seed, int)
         self.assertGreaterEqual(seed, 0)
         self.assertLess(seed, 2 ** 31)
+
+    def test_layout_uses_one_map_dict_bound_to_roslaunch_run(self):
+        rospy = self.spawner.rospy
+        rospy._params.clear()
+        doors = [(-0.052134639390936766, 1), (2.0, 0)]
+        self.spawner.publish_layout_params(7, doors, "launch-run-7")
+
+        gate1 = rospy._params[self.spawner.GATE1_LAYOUT_PARAM]
+        self.assertEqual(gate1["frame_id"], "map")
+        self.assertAlmostEqual(gate1["x"], 9.447865360609064, places=12)
+        self.assertEqual(gate1["y"], 2.5)
+        self.assertEqual(gate1["run_id"], "launch-run-7")
+        self.assertEqual(
+            rospy._params[self.spawner.LAYOUT_SEED_PARAM], 7
+        )
+        self.assertNotIn("/mission_layout/gate1_x", rospy._params)
+        self.assertNotIn("/mission_layout/gate1_y", rospy._params)
+
+    def test_clear_layout_removes_previous_run_values(self):
+        rospy = self.spawner.rospy
+        rospy._params.clear()
+        rospy._params[self.spawner.GATE1_LAYOUT_PARAM] = {
+            "frame_id": "map",
+            "x": 9.0,
+            "y": 2.5,
+            "run_id": "old-run",
+        }
+        rospy._params[self.spawner.LAYOUT_SEED_PARAM] = 42
+        self.spawner.clear_layout_params()
+        self.assertEqual(rospy._params, {})
 
 
 if __name__ == "__main__":

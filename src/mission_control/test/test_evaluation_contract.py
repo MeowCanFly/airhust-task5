@@ -94,6 +94,30 @@ class CleanCloneLaunchContractTest(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("random.SystemRandom()", spawner_source)
         self.assertIn("seed = select_seed(requested_seed)", spawner_source)
+        self.assertIn(
+            'rospy.get_param("/run_id", "")',
+            spawner_source,
+        )
+        self.assertIn(
+            '"run_id": str(run_id or "")',
+            spawner_source,
+        )
+
+        node_source = (
+            PACKAGE_DIR / "scripts" / "mission_node.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            'rospy.get_param("/run_id", "")',
+            node_source,
+        )
+        self.assertIn(
+            "layout_gate1_status(",
+            node_source,
+        )
+        self.assertIn(
+            "self.layout_run_id",
+            node_source,
+        )
 
     def test_package_declares_runtime_integration_dependencies(self):
         package = ET.parse(PACKAGE_DIR / "package.xml").getroot()

@@ -44,6 +44,12 @@ class MissionNode(object):
         self.update_rate = float(rospy.get_param("~update_rate_hz", 20.0))
         if self.update_rate <= 0:
             raise ValueError("update_rate_hz must be positive")
+        # The map spawner starts in parallel, so the layout parameters may not
+        # exist yet at init time. Poll gently until they show up; until then
+        # the state machine keeps the fixed fallback observation point.
+        self.layout_gate1_loaded = False
+        self.last_layout_check = None
+        self.layout_run_id = ""
 
         # These are the only two publishers in the production mission node.
         self.goal_pub = rospy.Publisher(
@@ -86,6 +92,78 @@ class MissionNode(object):
     @staticmethod
     def now():
         return rospy.Time.now().to_sec()
+
+    def try_load_layout_gate1(self, now):
+        """Adopt the atomic /mission_layout/gate1 (map) once the spawner sets it.
+
+        Registered map parameter only; never Gazebo ground truth. The value
+        is validated as one complete layout version (frame, finiteness,
+        bounds, legal lane); a missing parameter keeps polling, an invalid
+        one is rejected once and the calibrated fixed observation point is
+        kept — defaults are never mixed with a partial layout (issue #11
+        vision review 2026-12-05, conditions 2/4). The layout is adopted
+        once and never re-read afterwards, so no hot update can move the
+        observation point mid-flight (condition 4).
+        """
+        if self.layout_gate1_loaded:
+            return
+        if self.last_layout_check is not None and now - self.last_layout_check < 1.0:
+            return
+        self.last_layout_check = now
+        try:
+            value = rospy.get_param("/mission_layout/gate1", None)
+        except (rospy.ROSException, rospy.ROSInitException):
+            return
+        if value is None:
+            return
+        if not self.layout_run_id:
+            try:
+                self.layout_run_id = str(rospy.get_param("/run_id", ""))
+            except (rospy.ROSException, rospy.ROSInitException):
+                return
+        if not self.layout_run_id:
+            rospy.logwarn_throttle(
+                5.0,
+                "Cannot validate /mission_layout/gate1 without /run_id; "
+                "keeping the fixed fallback while waiting",
+            )
+            return
+        status, parsed = self.machine.layout_gate1_status(
+            value, self.layout_run_id
+        )
+        if status == "wait":
+            # A reused ROS master can briefly expose the previous launch's
+            # payload before mission_spawner clears it. This is not an invalid
+            # current-run layout, so keep polling instead of locking fallback.
+            return
+        if status == "invalid":
+            self.layout_gate1_loaded = True
+            rospy.logwarn(
+                "Invalid /mission_layout/gate1=%s; keeping fixed fallback "
+                "observation point",
+                value,
+            )
+            return
+        if status != "ready" or parsed is None:
+            rospy.logerr_throttle(
+                5.0,
+                "Unexpected /mission_layout/gate1 validation status: %s",
+                status,
+            )
+            return
+        x, y = parsed
+        with self.lock:
+            accepted = self.machine.set_layout_gate1(x, y)
+        if accepted:
+            self.layout_gate1_loaded = True
+            rospy.loginfo(
+                "First-gate layout loaded: run_id=%s gate1=(%.3f, %.3f) map, "
+                "observe_x = gate1_x - %.2f",
+                self.layout_run_id or "<none>",
+                x,
+                y,
+                self.machine.config.gate1_observe_offset_x,
+            )
 
     def pose_cb(self, msg):
         sample = PoseSample(
@@ -222,6 +300,7 @@ class MissionNode(object):
         last_state_publish = None
         while not rospy.is_shutdown():
             now = self.now()
+            self.try_load_layout_gate1(now)
             with self.lock:
                 self.machine.update(now)
                 state = self.machine.state
