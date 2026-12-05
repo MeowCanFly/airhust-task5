@@ -6,6 +6,9 @@
 最终验收、风险边界和答辩素材见
 [`docs/FINAL_REPORT.md`](docs/FINAL_REPORT.md)（Markdown 归档）。
 
+面向零基础队友的完整链路、源码、公式、参数、问答、五分钟讲稿和演示路径见
+[`docs/DEFENSE_AND_CODE_GUIDE.md`](docs/DEFENSE_AND_CODE_GUIDE.md)。
+
 ## 责任边界（契约 §6 / §7）
 
 负责：APF、场地边界与静态墙体（本包参数）、速度限制、安全悬停、唯一 setpoint 流。
@@ -127,7 +130,7 @@ scripts/selfcheck.py       集成自检（真实 ROS 传输，逐项 PASS/FAIL�
 launch/avoidance.launch    单独启动，全部参数暴露为 arg
 launch/selfcheck.launch    一键自检（avoidance_node + selfcheck，仅需 roscore）
 tests/test_apf_core.py     44 项核心单测
-tests/test_avoidance_node.py  66 项节点契约单测（ROS 桩，无 roscore）
+tests/test_avoidance_node.py  72 项节点契约单测（ROS 桩，无 roscore）
 tests/test_selfcheck.py    26 项自检单测（判定函数 + mock 消息 + 投递 wiring）
 tests/test_layout_regression.py  上游 100 布局 × 5 航线离线回归
 tests/ros_stubs.py         最小 ROS 桩
@@ -257,7 +260,7 @@ bag 仅含原始 `/livox/lidar` 与位姿，**不含** `/pointcloud/obstacles`�
   及 #11 GNRON 目标近墙可达性：首门对齐经典力平衡陷阱复现、修复后单步收敛与闭环到位、远目标斥力不变；
   首门穿越开口边缘伪平衡复现、修复后越门碰撞盒净空开口 y[1.1,2.0]、闭环到门外目标；
   及 #11 到点口径互锁：宽高度容差复现 z 截断、修复后 z 继续收敛与闭环到位、水平容差不变）。
-- `test_avoidance_node.py`：**66 项通过**（valid 语义、四类输入、超时、锁存目标、
+- `test_avoidance_node.py`：**72 项通过**（valid 语义、四类输入、超时、锁存目标、
   低速、状态保持、type_mask、ENU 直发、边界夹取、**从不创建服务代理**，
   #13 精确阶段偏航冻结/近目标冻结/悬停锚定抗漂移，
   #13/#47 观测点正反向扫描/±边界反转/位置保持/状态与 goal 取消/无目标，
