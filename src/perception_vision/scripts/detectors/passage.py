@@ -259,7 +259,7 @@ class PassageDetector:
             if scores[best] >= GATE_SCORE_MIN and margin >= GATE_MARGIN_MIN:
                 center = centers_map[best]
                 side_opening = center[1] != self.offset[1] - 1.5
-                if index != 1 or not side_opening or not self._gate_gap_has_wall(center, gate_distances):
+                if not side_opening or not self._gate_gap_has_wall(center, gate_distances):
                     gate = PassageDetection("gate", index, tuple(center), float(scores[best]))
             if retry and not confirmed_by_track:
                 gate = self._confirm_gate2_approach(image_stamp, previous_stamp, gate)
