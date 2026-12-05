@@ -26,7 +26,9 @@ def load_spawner_module():
         rospy._params[name] = value
 
     def delete_param(name):
-        rospy._params.pop(name, None)
+        if name not in rospy._params:
+            raise KeyError(name)
+        del rospy._params[name]
 
     rospy.get_param = get_param
     rospy.set_param = set_param
@@ -110,6 +112,9 @@ class SpawnSeedTest(unittest.TestCase):
     def test_clear_layout_removes_previous_run_values(self):
         rospy = self.spawner.rospy
         rospy._params.clear()
+        # A fresh ROS master has no old keys; cleanup must remain best-effort.
+        self.spawner.clear_layout_params()
+        self.assertEqual(rospy._params, {})
         rospy._params[self.spawner.GATE1_LAYOUT_PARAM] = {
             "frame_id": "map",
             "x": 9.0,

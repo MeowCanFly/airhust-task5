@@ -373,7 +373,7 @@ seed 2026 → (8.8195, 1.50)）。
 src/mission_control/test/test_state_machine.py` 共 55/55 通过（新增 4 项：原子参数
 校验含负例、旧 run 先到后本轮合法值仍可采纳、采纳布局清空计数/搜索索引且非法输入不清、
 搜索航点切换清空计数）；
-`test_spawn_seed.py` 4/4 通过（单参数原子 payload、run ID 绑定和启动清除旧值）；
+`test_spawn_seed.py` 4/4 通过（单参数原子 payload、run ID 绑定、空 master/旧值清理）；
 评测契约 6/6、Python 3.8 AST、py_compile、launch XML、`git diff --check` 通过。
 **未执行** `catkin_make`、ROS mock 与 seed 42/7/2026 整机复飞（本地无 ROS/Gazebo），
 以 CI 与 VM 实飞为准。
