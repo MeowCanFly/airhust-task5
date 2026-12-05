@@ -49,7 +49,7 @@ def clear_layout_params():
     for name in (GATE1_LAYOUT_PARAM, LAYOUT_SEED_PARAM):
         try:
             rospy.delete_param(name)
-        except rospy.ROSException:
+        except (KeyError, rospy.ROSException):
             pass
 
 
