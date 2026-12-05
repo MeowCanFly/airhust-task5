@@ -4,9 +4,9 @@
 
 ## 当前基线
 
-- 最终集成基线：`cdda418`；视觉实现文件自 PR #95 合入后未再改动。
-- 视觉分支：`docs/perception_vision-final-handoff`。
-- 本文档所在分支只增加本报告；视觉实现已经通过独立 PR 合入主线。
+- 当前集成基线：`2f96ef7`。
+- 视觉候选分支：`fix/perception_vision-gate2-side-opening`，对应 PR #113。
+- PR #113 包含两项第二门回归：两侧开口统一使用墙段保护，以及连续观测确认后锁定门道。
 - 视觉节点继续遵守 [interfaces.md](../../../docs/interfaces.md)：5 Hz 发布 `/vision/recognitions` 和 `/vision/passage_targets`，不控制飞行状态，不发布 setpoint，不读取 Gazebo 真值参与控制。
 
 ## 已合入的视觉改动
@@ -20,6 +20,7 @@
 | #88 | `49b6ca4` | 二维码被 YOLO 误识别为 PAD；拒绝图像边界裁切框直接定位 |
 | #93 | `1926145` | 第二门穿越段近地高度/姿态补检及裁切墙段处理 |
 | #95 | `9ee1a5d` | PAD 进入近边裁切后的受限同类跟踪 |
+| #113 | `bc00269` | 第二门墙段跨开口保护；已确认门道不随后续无关边缘切换 |
 
 PR #95 修改：
 
@@ -48,6 +49,8 @@ PR #95 修改：
 
 - 首门包含首进门约束、遮挡拒斥、错误侧检查和门型一致性检查。
 - 第二门包含低位接近、穿越段高度/姿态假设及近地裁切墙段补检。
+- 两道门的所有侧向开口都检查镜像开口内是否存在连续墙段，墙段不能伪装成另一侧门。
+- 两张新图像确认同一门道后，输出锁定该车道；门后或下一任务状态中的无关地面边缘不能把第二门切到另一侧。
 - 所有第二门重试都要求新图像、正确中通道、地图中心范围和当前帧开口净空。
 - 空白、遮挡、断流、无新图像、错侧、过期先验均不能直接输出当前有效目标。
 
@@ -61,6 +64,7 @@ seed 2026 的 `pangu` 在 73.404–74.404 s 始终被 ONNX 以 0.963–0.972 的
 
 - 最终候选 `cdda418` 在 Noetic VM：全工作区 **258 tests, 0 errors, 0 failures, 0 skipped**。
 - PR #95 修改后的 `perception_vision`：**36 tests, 0 errors, 0 failures, 0 skipped**。
+- PR #113 修改后的 `perception_vision`：**38 tests, 0 errors, 0 failures, 0 skipped**。
 - PR #95 的 GitHub Actions build 通过。
 
 ### 第二门 ROS 节点回放
@@ -79,6 +83,35 @@ SHA-256：`e9f482b3ce34712dc283b536d5e9471148e028917ae3b0429e8c3ae6e6e37cd4`
 | seed 2026 | 116/136 → 116/136；近门 13/13 | 33 / 33 | 1 → 0 | 0 |
 
 全部场景均为 0 漏回调、0 未处理有效输入、0 发布缺口、0 序号缺口。候选少数搜索帧达到 200–273 ms，但实际两路发布完整。
+
+### seed 2026 第二门错侧闭环
+
+最小遥测审计最初发现 gate/2 真值为 `(11.5, 3.5)` 时，110 个可见帧中有 63 帧输出
+`y≈1.5`。首轮原始相机复飞仍留下 1 个 `QR_INSPECT` 门后错侧帧，说明仅拒绝跨开口墙段
+还不够，必须同时锁定已确认门道。
+
+最终源码 `bc00269` 使用默认 launch、GUI、seed 2026、原始相机和 MAVROS 位姿完成：
+
+- 全程 `GATE_ALIGN -> GATE_CROSS -> QR_INSPECT -> PAD_SEARCH -> LAND -> DONE`。
+- `DONE` 仿真时间：`88.451 s`。
+- passage 与 recognition 各 441 条，序号缺口 0，重复 header stamp 0。
+- gate/1 可见 102 个唯一 stamp，错侧 0。
+- gate/2 可见 47 个唯一 stamp，最长连续 38，错侧 0，最大水平中心误差 12.0 cm。
+- QR 为 `pangu`。
+- 两路视觉最大发布间隔分别为 0.203、0.258 s。
+
+同一包的门前窗口 `42.0–54.5 s` 再做同图、同 CameraInfo、同位姿节点回放：
+
+| 版本 | 正确 gate/2 | gate/2 错侧 | 回调 P95/最大 | 搜索截断 | ≥200 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 主线 | 32 / 126 | 5 | 75.4 / 148.5 ms | 0 | 0 |
+| PR #113 | 32 / 126 | 0 | 73.4 / 127.4 ms | 0 | 0 |
+
+最终证据包：[pr113-seed2026-evidence-20261205.tar.gz](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/pr113-seed2026-evidence-20261205.tar.gz)，SHA-256 `292b309ab26462b8f59126087c6814e393ba17eb58421fc2714ad9d367b027fa`。
+
+最终原始相机包：[pr113-seed2026-final-raw-camera-20261205.bag](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/pr113-seed2026-final-raw-camera-20261205.bag)，SHA-256 `7c160aa1c5b596d88031da0051685f17043659c4b93bbf20f418264d15e833e7`。
+
+修复前原始相机包：[pr113-seed2026-pre-lane-lock-raw-camera-20261205.bag](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/pr113-seed2026-pre-lane-lock-raw-camera-20261205.bag)，SHA-256 `f8c9dbb08f72d701f77fd9a160d6884fcce4aa52e349f34db8e061a5e9b41cbe`。
 
 ### QR/PAD 误报
 
