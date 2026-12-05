@@ -353,3 +353,22 @@ seed 2026 → (8.8195, 1.50)）。
 **未执行** `catkin_make`、ROS mock 与 seed 42/7/2026 整机复飞（本地无 ROS/Gazebo），
 以 CI 与 VM 实飞为准。布局模式下 seed 42 观测点由 (8.05, 2.50) 变为约 (8.05, 1.50)，
 已验证的 DONE 轨迹将改变，必须重跑三 seed 回归后才能更新本表。
+
+### 2026-12-05 补充：按 #11 视觉侧复核条件修正（原子参数 + 计数清空）
+
+针对 #11 视觉侧复核（2026-12-05 01:35）的条件 2/4/5 修正上一节实现：
+
+- **原子参数**：`mission_spawner` 改为一次性写入 `/mission_layout/gate1`（单参数 dict
+  `{"frame_id":"map","x":…,"y":…}`），消除分写两参数的"新 x + 旧 y"读取窗口；
+  `mission_control` 读单参数并用纯函数 `layout_gate1_from_param` 校验
+  （frame=`map`、有限、x∈[5,15]、y 为 1.5/2.5/3.5 门道 ±0.1），非法整体拒绝并记
+  warn 日志，回落完整固定观测点，不与默认值混用。采纳后不再重读，无飞行中热更新。
+- **可见周期计数清空**：`set_layout_gate1` 采纳布局时、以及六个搜索航点间切换时，
+  显式清空 `passage_visible_key/count/stamp`，旧观测点的可见帧不得拼接进新点确认。
+
+输入 = mock 单测数据，seed 不适用。本地 `python3
+src/mission_control/test/test_state_machine.py` 共 54/54 通过（新增 3 项：原子参数
+校验含 12 组负例、采纳布局清空计数且非法输入不清、搜索航点切换清空计数）；
+`test_spawn_seed.py` 2/2；py_compile、launch XML、`git diff --check` 通过。
+**未执行** `catkin_make`、ROS mock 与 seed 42/7/2026 整机复飞（本地无 ROS/Gazebo），
+以 CI 与 VM 实飞为准。

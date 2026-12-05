@@ -619,6 +619,10 @@ class MissionStateMachine(object):
                 if self.gate_search_index + 1 < 6:
                     self.gate_search_index += 1
                     self.gate_observation_since = None
+                    # Visible cycles counted at the previous search point
+                    # must not be stitched into the next one (issue #11
+                    # vision review 2026-12-05, condition 5).
+                    self._reset_passage_visibility()
                     self.logs.append((
                         "info",
                         "Gate %d advancing to search point %d"
@@ -775,6 +779,34 @@ class MissionStateMachine(object):
             and abs(self.pose.z - center.z) <= self.config.position_z_tolerance
         )
 
+    @staticmethod
+    def layout_gate1_from_param(value):
+        """Validate the atomic ``/mission_layout/gate1`` parameter.
+
+        Accepts ``{"frame_id": "map", "x": ..., "y": ...}`` and returns an
+        ``(x, y)`` map-coordinate tuple, or ``None`` when the value is not a
+        dict, has a wrong frame, is non-finite, out of bounds or off the
+        three task-book lanes. The caller must then fall back to the complete
+        fixed observation tuple — never mix defaults with a partially valid
+        layout (issue #11 vision review 2026-12-05, conditions 2/4).
+        """
+        if not isinstance(value, dict):
+            return None
+        if value.get("frame_id") != "map":
+            return None
+        try:
+            x = float(value["x"])
+            y = float(value["y"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return None
+        if not 5.0 <= x <= 15.0:
+            return None
+        if not any(abs(y - lane) <= 0.1 for lane in (1.5, 2.5, 3.5)):
+            return None
+        return (x, y)
+
     def set_layout_gate1(self, x, y):
         """Register the first-gate plane position (map) from the map package.
 
@@ -789,6 +821,11 @@ class MissionStateMachine(object):
         if not (math.isfinite(x) and math.isfinite(y)):
             return False
         self.layout_gate1 = (x, y)
+        # The observation point moves from the fixed tuple to the layout
+        # value: visible cycles counted at the old point belong to different
+        # geometry and must not be stitched into the new point's
+        # confirmation (issue #11 vision review 2026-12-05, condition 5).
+        self._reset_passage_visibility()
         return True
 
     def _gate_observation_goal(self):

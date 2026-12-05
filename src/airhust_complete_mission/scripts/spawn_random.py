@@ -46,19 +46,21 @@ def publish_layout_params(seed, doors):
     """把首门门面 map 坐标登记为 ROS 参数，供 mission_control 计算观测点。
 
     doors 按 map x 从小到大排列，第一个元素即首门（issue #11, 2026-12-05）。
+    x/y 作为同一 layout 版本一次性写入 /mission_layout/gate1：
+    拆成两个参数依次写入会留下"新 x + 旧 y"的读取窗口（issue #11
+    视觉侧复核条件 2，2026-12-05）。
     """
     gate1_x_world, gate1_slot = doors[0]
-    params = (
-        ("/mission_layout/seed", int(seed)),
-        ("/mission_layout/gate1_x", float(gate1_x_world + MAP_OFFSET_X)),
-        ("/mission_layout/gate1_y", float(DOOR_LANE_WORLD_Y[gate1_slot] + MAP_OFFSET_Y)),
-    )
-    for name, value in params:
-        rospy.set_param(name, value)
+    gate1 = {
+        "frame_id": "map",
+        "x": float(gate1_x_world + MAP_OFFSET_X),
+        "y": float(DOOR_LANE_WORLD_Y[gate1_slot] + MAP_OFFSET_Y),
+    }
+    rospy.set_param("/mission_layout/seed", int(seed))
+    rospy.set_param("/mission_layout/gate1", gate1)
     rospy.loginfo(
-        "布局参数(map): %s",
-        {name: round(value, 3) if isinstance(value, float) else value
-         for name, value in params},
+        "布局参数(map): /mission_layout/gate1=%s",
+        {k: round(v, 3) if isinstance(v, float) else v for k, v in gate1.items()},
     )
 
 

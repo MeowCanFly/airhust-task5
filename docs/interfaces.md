@@ -24,17 +24,28 @@
 | 图片候选点 2 | 15 | 0 | 0 |
 | 图片候选点 3 | 15 | -2 | 0 |
 
-随机布局的首门门面坐标由地图包通过 ROS 参数发布（2026-12-05，#11 方案 A）：
+随机布局的首门门面坐标由地图包通过 ROS parameter namespace 发布（2026-12-05，#11 方案 A；
+**这是 ROS parameter namespace，不是任务 topic**）：
 
 | 参数 | 类型 | 坐标系 | 设置方 | 含义 |
 | --- | --- | --- | --- | --- |
-| `/mission_layout/seed` | int | - | `mission_spawner` | 实际使用的随机 seed（显式传入或 `seed=-1` 自动生成） |
-| `/mission_layout/gate1_x` | float | `map` | `mission_spawner` | 首门门面 map x（world x + 9.5，转换由地图包完成） |
-| `/mission_layout/gate1_y` | float | `map` | `mission_spawner` | 首门通道中心 map y（world y + 4.0，即 1.5 / 2.5 / 3.5 三条门道之一） |
+| `/mission_layout/seed` | int | - | `mission_spawner` | 实际使用的随机 seed（显式传入或 `seed=-1` 自动生成），仅作溯源，不进控制链 |
+| `/mission_layout/gate1` | dict `{"frame_id":"map","x":…,"y":…}` | `map` | `mission_spawner` | 首门门面 map x（world x + 9.5）与通道中心 map y（world y + 4.0，即 1.5 / 2.5 / 3.5 三条门道之一）；转换由地图包完成 |
 
-`mission_control` 在读到上述参数后，把首门观测点取为 `(gate1_x - gate1_observe_offset_x, gate1_y, gate1_observe_z)`；
-读不到参数时使用 `gate1_observe_x/y/z` 固定值，行为与 2026-12-05 之前的版本一致。这些参数是地图包登记的几何目标，
-不是 Gazebo 真值读取通道。
+生命周期与失效语义（#11 视觉侧复核 2026-12-05 条件 1/2/4）：
+
+- `mission_spawner` 生成场景后**一次性原子写入** `/mission_layout/gate1`（单参数 dict，
+  避免"新 x + 旧 y"读取窗口）；`mission_control` 采纳后不再重读，飞行中无热更新。
+- `mission_control` 仅用该参数计算首门观测点 `(gate1_x - gate1_observe_offset_x,
+  gate1_y, gate1_observe_z)`；禁止用它生成/修正 `PassageTarget.pose`、产生
+  `visible=true`、替代图像门中心或绕过 kind/index 与错侧检查。
+- 参数缺失：回落固定观测点 `gate1_observe_x/y/z`，行为与 2026-12-05 之前的版本一致。
+- 参数存在但非法（非 dict、frame 非 `map`、NaN/inf、越界、非合法门道）：整体拒绝并
+  记录 warn 日志，回落完整固定观测点，**不与默认值混用**。
+- 观测点从固定值切到布局值、或在六个搜索航点间切换时，必须清空可见周期计数
+  （`passage_visible_key/count/stamp`），旧点可见帧不得拼接进新点确认。
+- 这些参数是地图包登记的几何目标，不是 Gazebo 真值读取通道，也不得写入答辩用的
+  "感知识别成功"证据（答辩材料应区分"场景布局已知"与"门中心由当前图像识别确认"）。
 
 ## 2. 任务 Topic
 
