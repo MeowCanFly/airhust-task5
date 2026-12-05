@@ -606,6 +606,38 @@ class TestPredictiveHoldAnchor(unittest.TestCase):
         tick()
         self.assertLessEqual(last_sp().position.y - ylast, 0.2 + 1e-6)
 
+    def test_fixed_height_no_z_prediction(self):
+        # #47 准则1-A 定高隔离：z 恒定（vz=0）→ 预测锚点 z 不前移，
+        # 水平前移与高度解耦，证明漂移抑制不依赖高度耦合。
+        make_node({"~hold_predict_time": 0.3, "~hold_predict_max": 0.4})
+        feed_goal(7.0, 2.0, 1.2)
+        feed_obstacles()
+        ylast = self._moving_pose(vy=1.0)   # z 恒 1.2
+        feed_state("SAFE_HOLD")
+        tick()
+        sp = last_sp()
+        self.assertAlmostEqual(sp.position.z, 1.2, places=6)
+        self.assertGreater(sp.position.y, ylast + 0.05)
+
+    def test_vertical_velocity_predicts_z(self):
+        # #47 准则1-A 对照：垂直速度（vz>0）→ z 锚点按 vz×hold_predict_time
+        # 前移，水平静止不前移；预测由速度驱动而非高度本身。
+        make_node({"~hold_predict_time": 0.3, "~hold_predict_max": 0.4})
+        feed_goal(7.0, 2.0, 1.2)
+        feed_obstacles()
+        feed_pose(5.0, 2.0, 1.0)
+        tick()
+        for i in range(1, 6):
+            feed_pose(5.0, 2.0, 1.0 + 1.0 * 0.05 * i)
+            tick()
+        zlast = 1.0 + 1.0 * 0.05 * 5
+        feed_state("SAFE_HOLD")
+        tick()
+        sp = last_sp()
+        self.assertGreater(sp.position.z, zlast + 0.02)
+        self.assertAlmostEqual(sp.position.x, 5.0, places=6)
+        self.assertAlmostEqual(sp.position.y, 2.0, places=6)
+
     def test_anchor_latch_reuses_first_on_reentry(self):
         # 集成时序（#108 修复）：mission_control 每次 SAFE_HOLD/恢复重发
         # goal=当前位姿（force bump goal_version），闩锁须按距首锚点匹配存活。
