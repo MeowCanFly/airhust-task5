@@ -1,285 +1,234 @@
-# 点云答辩指南
+# 点云答辩摘要
 
-负责人口径：@Ivonne327，负责 `perception_pointcloud`。该模块的核心目标是回答一个很窄的问题：当前 Livox 扫描中，有哪些柱子足以影响避障，以及这批结果是否可信。
+> 完整零基础代码手册：[perception_pointcloud 答辩与代码讲解手册](../../src/perception_pointcloud/docs/defense-code-guide.md)
+>
+> 历史验收附录：[defense-notes.md](../../src/perception_pointcloud/docs/defense-notes.md)
 
 ## 1. 30 秒开场
 
-> 点云模块订阅 `/livox/lidar` 的 `livox_ros_driver2/CustomMsg` 和 MAVROS map 位姿，先转到 map 系，再用 PCL 的 CropBox、VoxelGrid、统计去噪和欧氏聚类处理，最后对簇做圆柱几何筛选与最小二乘拟合，发布 10 Hz 的 `ObstacleArray`。接口只描述柱体；正常空帧发 `valid=true, obstacles=[]`，没有输入、输入超时、错误 frame、位姿失效或全无效点则发 `valid=false, obstacles=[]`，让避障立即悬停而不是使用陈旧结果。
+> 我负责把 Livox 激光雷达的一帧原始回波变成 `map` 坐标系下的柱体列表，并明确告诉避障节点这次结果是否可信。点云节点不控制飞机；它只输出 `/pointcloud/obstacles`。如果输入停流、frame 错误、点数量不一致或位姿不可用，它会持续发布 `valid=false`，不能把“不知道”伪装成“没有障碍”。
 
-## 2. 具体负责的工作
-
-| 工作 | 证据 |
-| --- | --- |
-| Livox `CustomMsg` 接收、点转换和 ROS 节点 | `src/pointcloud_node.cpp`；C++ 可执行名 `pointcloud_node` |
-| map 坐标变换、ROI、PCL 管线和圆柱拟合 | `src/obstacle_extractor.cpp`、`obstacle_extractor.h` |
-| 10 Hz 独立发布和失败关闭语义 | `publishCallback()`、`invalidOutput()`、`input_timeout=0.40` |
-| 地面、墙体、门环和视觉区排除 | ROI + 点高 + 纵向跨度 + 半径 + 圆周残差 |
-| 同柱分片合并和近距回波恢复 | `duplicate_center_distance=0.30`；#87、#94 |
-| 静态/移动 bag、实时 Gazebo 和 mock 测试 | README 的历史回放表、`obstacle_extractor_test`、`pointcloud_node_test` |
-
-## 3. 输入、输出与集成边界
-
-### 输入
+## 2. 输入和输出
 
 | Topic | 类型 | 用途 |
 | --- | --- | --- |
-| `/livox/lidar` | `livox_ros_driver2/CustomMsg` | 每点 `x/y/z/reflectivity/offset_time/tag/line` |
-| `/mavros/local_position/pose` | `geometry_msgs/PoseStamped` | `map_from_base` 位姿；默认与扫描时间差不超过 `0.50 s` |
+| `/livox/lidar` | `livox_ros_driver2/CustomMsg` | 每帧激光回波 |
+| `/mavros/local_position/pose` | `geometry_msgs/PoseStamped` | 把传感器局部坐标转到 map |
+| `/pointcloud/obstacles` | `mission_msgs/ObstacleArray` | 输出圆柱中心、半径、高度和 valid |
 
-参数 `sensor_frame=laser_livox` 用于拒绝错误 frame；`sensor_xyz=[-0.025,0,0.13]` 和 `sensor_rpy=[0,0,0]` 是 Livox 相对 `base_link` 的本包外参。转换链是 `map_from_sensor = map_from_base * base_from_sensor`。
+本模块不发布 setpoint，不决定任务状态，也不能用 Gazebo 真值代替 Livox。
 
-### 输出
-
-`/pointcloud/obstacles`，`mission_msgs/ObstacleArray`：
-
-- `header.frame_id=map`；
-- `valid=true` 时 `obstacles` 是本次扫描结果，可以正常为空；
-- `valid=false` 时 `obstacles` 必须忽略；
-- `Obstacle.center` 是柱体底面中心，`radius/height` 单位为米；
-- 节点只报告柱子，不报告门、环、墙和地面。
-
-### 不负责
-
-- 不识别二维码、图片、门或环。
-- 不发布控制指令。
-- 不读取 Gazebo 动态真值。
-- 不跨包读取墙体或任务常量；ROI 与安装参数由本包配置。
-
-## 4. 方案原理
-
-### 4.1 一次扫描的数据链
+## 3. 一段点云怎样变成障碍
 
 ```text
 CustomMsg
-  -> 非有限点/距离筛选
-  -> 按扫描 stamp 查询最近 MAVROS 位姿
-  -> map_from_base * base_from_sensor
-  -> 转 map 系并 CropBox
-  -> VoxelGrid(0.03 m)
-  -> StatisticalOutlierRemoval
-  -> KdTree Euclidean Cluster
-  -> 垂直跨度/包围直径/半径/圆周残差筛选
-  -> 最小二乘圆拟合
-  -> 底面中心、半径、高度
-  -> 近中心分片合并
-  -> ObstacleArray
+ -> frame、point_num、点数、位姿时效检查
+ -> NaN/Inf 和距离过滤
+ -> sensor -> map 坐标变换
+ -> 柱区 CropBox
+ -> VoxelGrid 降采样
+ -> StatisticalOutlierRemoval 去噪
+ -> KdTree 欧氏聚类
+ -> 每簇尺寸筛选
+ -> 二维圆拟合
+ -> 近中心分片合并
+ -> ObstacleArray
 ```
 
-### 4.2 关键过滤
+### 为什么不能直接对 CustomMsg 调用 PCL ROS 转换
 
-- `min_range=0.05` 只排除零距离和自回收点；不能再回到 0.25，否则机体贴柱时碰撞邻域回波会被过滤。
-- ROI 默认 `x∈[0.5,6.5]`、`y∈[-1.9,3.9]`，对应 map 系柱区；地面、门环区和视觉区不进入圆柱列表。
-- `min_point_height=0.05`、`max_point_height=1.65` 去掉地面与柱顶以上点。
-- Voxel 边长 `0.03 m` 比第三关示例更细，防止半径 `0.10 m` 柱子被过度降采样。
-- 欧氏聚类 `0.22 m`；`min_cluster_points=8`。
-- 圆柱半径范围 `[0.04,0.25] m`，高度范围 `[0.40,1.80] m`，最大簇直径 `0.70 m`，正常纵向跨度至少 `0.30 m`。
+`CustomMsg` 不是普通 `PointCloud2`。代码必须逐点读取 `x/y/z/reflectivity`，再构造 `pcl::PointXYZI`。
 
-### 4.3 圆拟合
+### 为什么必须转到 map
 
-`fitCircle()` 对每个簇先减去二维质心，再解线性化圆方程：
+点云原本在 `laser_livox`，避障目标和墙体在 `map`。变换是：
 
 ```text
-2*x_i*a + 2*y_i*b + c = x_i^2 + y_i^2
-radius^2 = c + a^2 + b^2
+T_map_sensor = T_map_base × T_base_sensor
 ```
 
-使用 `colPivHouseholderQr()`；然后计算
-`abs(distance(point, center)-radius)` 的中位残差，低于 `max_radial_error=0.05 m` 才接受。高度取簇内 z 的 98% 分位减 `ground_z`，避免单点噪声把高度拉满。
+`T_map_base` 来自 MAVROS 位姿，`T_base_sensor` 来自激光雷达安装参数。
 
-### 4.4 分片合并
+### 为什么圆拟合之前要聚类
 
-Livox 近场或遮挡可能把同一柱切成上下两段。通过普通聚类会产生两个中心很近的圆柱。`duplicate_center_distance=0.30` 命中后：
+一个柱子的点要归成一簇，再估计共同圆心。若每个点各自当障碍，避障会收到大量重复斥力。
 
-- 中心与半径按点数加权；
-- 高度取两段较大值；
-- 点数相加；
-- 输出按 x、y 排序稳定。
+### 近场部分弧回退
 
-该修复来自早期同一柱重复实例。关掉统计去噪或只增大聚类距离会增加漏检，因此没有采用。
+近距离时可能只看到单层或很窄的一段柱面。常规柱面证据不足时，代码允许在受限条件下用部分弧估计圆柱，否则会把真实近柱全丢掉。
 
-### 4.5 近距单层部分弧
+### 为什么独立定时发布
 
-贴柱时，Livox 可能只收到一层水平环，垂直跨度约几厘米，低于正常 `0.30 m`；圆柱径向残差也可能因短弧偏大。`near_field_radius=0.80 m` 内允许受限回退：
+Livox 约 10 Hz，但发布器不能只在有点云时才发。独立 timer 会：
 
-- 簇横向跨度至少 `near_min_xy_span=0.05 m`；
-- 圆拟合半径仍在 `[0.04,0.25] m`；
-- 半径取拟合值和包围半径的较大者；
-- 远场仍使用正常纵向跨度和径向残差门槛。
+- 正常时重复发布最新有效结果；
+- 输入停流后持续发布 `valid=false`；
+- 防止最后一条旧障碍消息被 latch 或下游当成永真值。
 
-回退只针对近场，不是全局放宽圆柱条件。
+## 4. `valid` 与空数组
 
-### 4.6 为什么独立定时发布
+| 输出 | 含义 | 避障/任务层动作 |
+| --- | --- | --- |
+| `valid=true, obstacles=[柱]` | 当前有可信柱体 | 按障碍规划 |
+| `valid=true, obstacles=[]` | 管线正常，本次可信地没形成柱 | 没有历史近邻时可正常前进 |
+| `valid=false` | 输入/位姿/格式/处理失败 | CROSS_OBSTACLES 安全悬停 |
 
-`cloudCallback()` 处理最新扫描并缓存 `latest_output_`；`publishCallback()` 以 10 Hz 独立发布。即使某帧处理慢，输出频率也不会被点云回调节奏直接拉断。但当前 callback queue 为 1，处理吞吐不足时可能覆盖中间扫描，这是实测中最大新扫描间隔曾达到 `0.51 s` 的原因之一。
+以下情况会失败关闭：
 
-### 4.7 `valid` 语义
+- frame 错误；
+- `point_num` 与数组长度不一致；
+- 点数超限；
+- 位姿不可用或时间不匹配；
+- 点变换含 NaN/Inf；
+- 算法异常。
 
-| 情况 | 输出 |
+答辩时不要说“空数组就是没有雷达数据”；先看 `valid`。
+
+## 5. 代码入口
+
+| 文件 | 看什么 |
 | --- | --- |
-| 启动后尚未收到 Livox | `valid=false, obstacles=[]` |
-| 空 `CustomMsg`/空扫描 | `valid=true, obstacles=[]` |
-| 全非有限点 | `valid=false, obstacles=[]` |
-| 错误 frame、`point_num` 与数组长度不符 | `valid=false, obstacles=[]` |
-| MAVROS 位姿缺失、frame 非 `map`、时间差过大、四元数零 | `valid=false, obstacles=[]` |
-| 输入 `CustomMsg` 超过 `input_timeout=0.40 s` | 持续 `valid=false, obstacles=[]` |
-| 正常扫描但没有满足圆柱几何的簇 | `valid=true, obstacles=[]` |
+| `include/.../obstacle_extractor.h` | 算法参数、Cylinder、ExtractionStats |
+| `src/obstacle_extractor.cpp` | PCL 完整处理顺序、circle fit、部分弧回退 |
+| `src/pointcloud_node.cpp` | pose/cloud callback、线程锁、独立发布 timer |
+| `src/mock_pointcloud_publisher.cpp` | normal/empty/invalid/near_arc/bad_frame/malformed |
+| `test/` | 算法 gtest、ROS 契约、mock near_arc |
 
-超时无效消息的 stamp 使用当前 ROS 时间，避免下游把重复的旧 stamp 误当新扫描。
+一次调用：
 
-## 5. 贴合真实函数的代码阅读路线
+```text
+cloudCallback()
+ -> mapFromSensor(scan_stamp)
+ -> CustomMsg -> PCL
+ -> ObstacleExtractor::extract()
+ -> latest_output_
+publishCallback()
+ -> 检查输入是否超时
+ -> /pointcloud/obstacles.publish()
+```
 
-1. `src/perception_pointcloud/include/perception_pointcloud/obstacle_extractor.h:17` 的 `ExtractorParams`：先看所有阈值和测量含义。
-2. `src/obstacle_extractor.cpp:26` 的 `fitCircle()`：线性圆拟合和中位残差。
-3. `obstacle_extractor.cpp:85` 的 `validate()`：参数之间的合法性，例如直径不能小于允许直径。
-4. `obstacle_extractor.cpp:121` 的 `extract()`：完整算法主入口。
-5. `extract()` 前半段：点数上限、map transform、有限与距离过滤。
-6. `extract()` 中段：CropBox、VoxelGrid、SOR、KdTree 聚类。
-7. `obstacle_extractor.cpp:243–316`：簇包围、近场判定、圆拟合和高度筛选。
-8. `obstacle_extractor.cpp:319–343`：同柱合并和排序。
-9. `src/pointcloud_node.cpp:47` 的 `loadParameters()`：参数加载、frame、超时和默认外参。
-10. `pointcloud_node.cpp:114` 的 `mapFromSensor()`：位姿时间差、四元数归一化和外参组合。
-11. `pointcloud_node.cpp:157` 的 `cloudCallback()`：消息校验、转换、算法调用和失败关闭。
-12. `pointcloud_node.cpp:262` 的 `publishCallback()`：10 Hz 发布和输入超时。
-13. `test/obstacle_extractor_test.cpp`：从理想圆柱到部分弧、远场拒绝、分片合并。
-14. `test/pointcloud_node_test.cpp`：真实 ROS 消息链路下的正常、空、无效、超时和恢复。
+完整函数和参数见包内手册。
 
-## 6. 关键失败案例与修复
+## 6. 关键验证
 
-| 现象 | 判断依据 | 修复 | 限制 |
-| --- | --- | --- | --- |
-| 同一柱出现两个实例 | 原提交在静态 bag 有 6 个重复，最近中心距离约 `0.0162 m` | 合并 `0.30 m` 内的近中心分片 | 距离过大会合并相邻柱，因此默认只用于同一柱 |
-| 贴柱时柱子消失 | 回波距离小于旧 `min_range=0.25 m` | 下限降到 `0.05 m`，保留碰撞邻域点 | 不创造本来没有的回波 |
-| 柱顶近场只有一层水平环 | 垂直跨度约 0.005–0.148 m，低于 0.30 m | 0.8 m 内、横向足够宽时允许受限部分弧 | 远场不适用，避免稀疏墙段假阳性 |
-| 移动回放偶尔 `valid=false` | 单槽回调被覆盖，最大新扫描缺口到 0.51 s | 通过独立 10 Hz 发布保持流，超时明确失效 | 不是修复原始吞吐；需提升处理能力或录包节流 |
-| headless 默认 Livox 不出帧 | 原生扫描传感器需要 `<always_on>true</always_on>` | 地图模型覆盖修复；上游已有提交 | 模型搜索路径和插件加载仍需实际验证 |
-| 最近柱位置没有障碍输出 | 原始包在某些时段柱心 0.5 m 内没有有效回波，管线统计 `near_partial=0` | 无法由点云算法恢复；转为传感器视场/轨迹验收 | 不能在硬件未返回点的帧里“检出”障碍 |
-| `sensor_frame` 为空时误接受 | 旧逻辑可能放过错误 frame | 配置 `laser_livox`，空值可显式关闭检查；测试错误 frame | 实际 frame 必须和传感器插件一致 |
+### 包内
 
-## 7. 测试与历史证据
+- 点云 `run_tests_perception_pointcloud` 历史结果为 30 tests、0 failure；
+- 算法 gtest 12/12；
+- `near_arc` mock 实启动输出一根近柱，中心约 `(0.596,0)`、半径 `0.103 m`、高度 `1.37 m`；
+- `bad_frame`、`malformed` 持续 `valid=false`；
+- 位姿停更后从有效柱结果转 `valid=false`。
 
-### 单元/ROS 测试
+2026-12-05 文档 PR #116 的全仓 CI 为 280 tests；这是文档 PR 的 CI 结果，不能改写成最终候选点云实时飞行测试。
 
-`README.md` 的历史 VM 记录为完整 `catkin_make` 通过，点云测试 `21 tests, 0 errors, 0 failures, 0 skipped`。覆盖：
+### 原始移动 bag
 
-- 标准圆柱、部分单侧弧、碰撞近距圆柱、近场单环部分弧；
-- 远场部分弧拒绝、完整刚体变换、纵向分片合并、相邻柱保留；
-- 去噪开关、地面/墙排除、空帧、全无效帧、参数校验；
-- ROS 节点启动无数据、正常、空、无效、断流和恢复。
+旧版 4e5 raw bag：
 
-#94 合入后团队 CI 记录为全工作区 `228 tests, 0 errors, 0 failures`，点云包 `27 tests`；当前 README 仍保留更早的 21 项历史记录，因此答辩时应说明两者对应不同提交。
+- `pillar_6` 输出约 22.191–23.375 s、23.683–24.572 s；
+- 中间约 0.308 s 缺口，可由避障短时记忆覆盖；
+- 输出在 0.65 m 慢速包络内，随后进入近距硬区。
 
-### seed 42 静态 bag
+### 最关键边界
 
-- 151 帧 Livox，仿真 15 s；
-- 输出 151 条，实际 `10.066 Hz`；
-- 148 条有效、3 条失效；
-- 可见柱实例召回 `82.6%`（441/534），6 个可见实例中唯一命中 5 个；
-- 重复实例 0；
-- 中心误差均值/P95 `0.1430/0.1913 m`；
-- 半径误差均值 `-0.0187 m`，高度误差均值 `-0.3564 m`。
+seed 42 某次最近接近时刻：
 
-该样本在出生点静止，不能代表飞行穿柱。
+- 最近柱 `pillar_6` center 约 `(2.0777,-0.1049,1.2995)`；
+- 水平中心距约 `0.2258 m`；
+- 原始 Livox 在柱心 0.5 m 内回波为 0；
+- 最近回波距轴约 `1.957 m`。
 
-### seed 42 移动回放
+因此 #94 在该时刻无法输出。不是 PCL 把柱点过滤掉，而是传感器没有输入。
 
-| 指标 | r2 | r3 |
-| --- | ---: | ---: |
-| 可见柱实例召回 | 67.8% | 66.7% |
-| 仅有效输出帧召回 | 71.15% | 71.35% |
-| 中心误差 P95 | 0.1997 m | 0.2000 m |
-| 同柱重复 / 近距重复对 | 0/0 | 0/0 |
-| 最大新扫描间隔（仿真） | 0.206 s | 0.510 s |
+当原始回波存在时，#94 点云 + #91 避障联合链路已验证速度 `0.800 -> 0.150755 m/s`。
 
-录包内原输出同口径召回为 53.0%，所以这两轮没有发现相对旧输出的回归；但 `16.360 s` 局部样本仍只匹配可见柱 3/8，说明遮挡和近场覆盖不足。
+## 7. 残余风险
 
-### 实时 Gazebo 静态
+### #80 仍 open
 
-- 119 帧 Livox，`9.997 Hz`；
-- 118 条障碍输出，`9.999 Hz`；
-- 可见柱实例召回 60.5%（366/605），6/7 唯一柱被检出；
-- 中心误差均值/P95 `0.1299/0.1704 m`；
-- 场景只在出生点静止，不是飞行闭环。
+当前可证明：
 
-### #94 近场修复的最新增量证据
+- 有回波时，部分弧和近距安全链路工作；
+- 无回波时，点云不能补造障碍；
+- 任务采用柱区 2.0 m 高航线和输入失效悬停作为系统兜底。
 
-完整 raw Livox 回放的近柱输出窗口为 `22.191–23.375 s` 和 `23.683–24.572 s`；同一个 pillar_6 最近点 `23.484 s` 落在两段之间，缺口 `0.308 s`，小于避障 `0.35 s` 的记忆窗口。按输出和真实位姿计算，`22.191 s` 首次进入 0.65 m 慢速包络，`22.865 s` 进入 0.10 m 硬区。与关闭近场回退相比，真柱输出实例增加 41 个，误差大于 0.35 m 的实例没有增加。
+不能证明：
 
-这仍是离线回放和理论映射，不能写成“整机 setpoint 已降到 0.15 m/s”。后续一次最近柱架次中，原始 Livox 在柱心 0.5 m 内没有回波，证明“算法输出缺失”和“传感器没有观测”必须分开诊断。
+- 所有姿态、所有最近接近点都必出柱；
+- 真实近柱硬制动在零回波下还能触发。
 
-## 8. 现场演示方案
+### 单槽回调风险
 
-### 正常、空、无效、停流
+点云消息负载大，节点优先保留最新扫描。极端调度下可能丢一帧，但现有接口、mock 和已有 bag 未发现 `valid` 语义失败。答辩时应说明“最新帧优先”是吞吐/实时性取舍。
+
+## 8. 十个答辩问答
+
+### 1. 你们具体做了什么？
+
+> 把 Livox CustomMsg 转 PCL，完成坐标变换、降采样、去噪、聚类、圆拟合和分片合并，输出 map 系 ObstacleArray。
+
+### 2. 为什么不用 Gazebo 的柱坐标？
+
+> 真值只能离线判卷。生产节点若订阅真值，就绕过了 Livox 和点云算法，不能证明任务能力。
+
+### 3. 为什么先做配准？
+
+> 避障需要障碍相对全局任务的位置。传感器局部点必须转成飞机 map 位姿下的世界位置。
+
+### 4. 空点和无效点的区别？
+
+> 有效空云代表这次没有可形成柱的回波，发布 `valid=true, []`；NaN/Inf、格式错误、位姿失败或停流代表无法信任，发布 `valid=false`。
+
+### 5. 为什么独立发布？
+
+> 保证下游稳定约 10 Hz，并在 Livox 停流时连续发 invalid，而不是让最后一条旧障碍看起来一直有效。
+
+### 6. 怎么避免一个柱子报成很多障碍？
+
+> 先欧氏聚类，一簇只拟合一个圆柱；近中心分片再合并，最后按位置去重和排序。
+
+### 7. 近柱为什么需要部分弧回退？
+
+> 近距离只看到一小段柱面，常规拟合证据不足。受限回退能在满足尺寸/距离条件时保留障碍，减少近距离漏检。
+
+### 8. 为什么最近点还是可能漏？
+
+> 最新诊断显示某些姿态原始 Livox 在柱心 0.5 m 内已是 0 回波，最近回波在约 1.96 m。算法没有输入，不能凭空恢复。
+
+### 9. 当前最大的风险是什么？
+
+> 近距传感器可见性，不是把所有正常回波都解析错。我们把它作为 #80 保留，并用高航线和任务/避障失效保持兜底。
+
+### 10. 哪个证据最能证明近距安全？
+
+> 当原始回波存在时，真实 bag 中速度从约 0.8 降到 0.1508 m/s；零回波时刻则明确判为输入缺失，不拿历史障碍继续假设。
+
+## 9. 现场低风险演示
+
+有 Noetic：
 
 ```bash
-roslaunch perception_pointcloud pointcloud.launch mock:=true mock_scenario:=normal
+source /opt/ros/noetic/setup.bash
+source devel/setup.bash
+catkin_make run_tests_perception_pointcloud
+catkin_test_results build/test_results/perception_pointcloud
+roslaunch perception_pointcloud pointcloud.launch mock_scenario:=near_arc
 rostopic echo /pointcloud/obstacles
 ```
 
-依次切换：
+如果没有 ROS，展示：
 
-```bash
-roslaunch perception_pointcloud pointcloud.launch mock:=true mock_scenario:=empty
-roslaunch perception_pointcloud pointcloud.launch mock:=true mock_scenario:=invalid
-roslaunch perception_pointcloud pointcloud.launch mock:=true mock_scenario:=stopped
-```
+1. 包内手册数据流图；
+2. `valid=true []` 与 `valid=false` 的代码分支；
+3. 近柱 0.5 m 无回波 bag 证据；
+4. 有回波时 speed 0.8 -> 0.1508 的联合证据。
 
-讲解重点：
+不要现场启动第二个 Gazebo。
 
-- `normal`：两根柱、地面、区外墙和 NaN 点；输出两柱。
-- `empty`：`valid=true` 且数组为空，表示扫描成功但无柱。
-- `invalid`：全 NaN，必须 `valid=false`。
-- `stopped`：10 帧后停点云但继续发位姿；0.4 s 后 `valid=false`，恢复输入后重新有效。
+## 10. 必须记住
 
-附加 mock 分支（近场单环、错误 frame、错误 `point_num`、只停位姿）可在对应分支/PR 中使用；若当前 checkout 没有这些场景，不应现场声称已加载。
-
-### bag 回放
-
-```bash
-rosparam set use_sim_time true
-roslaunch perception_pointcloud pointcloud.launch
-rosbag record -O /tmp/pointcloud-output.bag /pointcloud/obstacles
-rosbag play --clock seed42-livox.bag
-```
-
-展示 `header.frame_id=map`、约 10 Hz、正常空帧和输入断流。要同时展示管线日志：
-
-```text
-input -> finite -> range -> ROI -> voxel -> denoised -> clusters
-```
-
-这些阶段点数能回答“算法漏检还是原始扫描本就无可处理点”。
-
-## 9. 评委会追问与参考回答
-
-| 问题 | 参考回答 | 易错点 |
-| --- | --- | --- |
-| 为什么不用现成地面分割或深度学习？ | 任务只关心柱区中的规则圆柱，传统 PCL 管线可解释、CPU 可承受，输出直接满足半径和中心契约。代价是近场和遮挡需要专门测试。 | 不应说传统方法一定更准。 |
-| 为什么 ROI 是 `x∈[0.5,6.5]` 和 `y∈[-1.9,3.9]`？ | 它是 map 系柱区的工程边界，来自任务坐标和 `x_world+9.5/y_world+4` 的实测偏移；转换本身仍使用 MAVROS 位姿，不用固定偏移代替旋转。 | 把 map/world 两套坐标混用。 |
-| 柱心为什么能由点云得到？ | 对水平截面点做线性最小二乘圆拟合，再用中位径向残差筛选；不是简单取 cluster 质心。 | 质心在单侧弧或部分遮挡时会偏离圆心。 |
-| 为什么高度误差均值是 -0.356 m？ | 只看可见回波并取 98% 分位，柱顶或下半遮挡会低估；高度足够用于避障 z 重叠，不能当测量级柱高。 | 隐去误差，只报中心误差。 |
-| 为什么召回只有约 60–83%？ | 可见定义、遮挡、近场扫描形态、单槽回调和 map 标定都有影响；离线统计包含部分可见柱。 | 把“可见实例”理解成“整根柱全可见”。 |
-| 正常空数组与失败空数组有什么区别？ | `valid=true` 表示处理成功、无柱；`valid=false` 表示输入/位姿/处理失败，避障必须悬停。 | 把两者合并成一个空列表。 |
-| 为什么输出有无效消息但 setpoint 不应停流？ | 点云会停顿；避障收到 `valid=false` 后应发悬停 setpoint 保持控制流，而不是让控制节点退出。 | 让点云发布频率直接决定 setpoint 频率。 |
-| 为什么同柱合并距离是 0.30 m？ | 任务柱净距大于 1 m，而重复中心距离约 0.016 m；0.30 m 留有分片误差裕度且不会合并相邻柱。 | 说成“越近越合并”没有边界。 |
-| 近场部分弧会不会增加假阳性？ | 远场不放宽，且要求近场、横向跨度、半径和包围尺度；#94 A/B 中 >0.35 m 的实例没有增加。 | 说成“任何小弧都当柱”。 |
-| 为什么还有近柱碰撞风险？ | 当前失败证据显示某些时刻原始 Livox 在近柱区没有回波，传感器没有输入时算法无法输出障碍。解决方案是检查安装视场、轨迹和扫描覆盖，不是继续调聚类门限。 | 为通过测试强行放宽门限制造假阳性。 |
-| 该接口为什么不去报告墙和门？ | 接口只把柱子交给避障；墙和边界由避障包参数化，门环由视觉与任务层处理，避免职责重复。 | 让点云承担所有地图结构。 |
-
-## 10. 8–10 分钟讲解结构
-
-| 时间 | 内容 |
-| --- | --- |
-| 0:00–0:40 | 问题定义：只输出柱子；输入、输出和 `valid` 三种语义 |
-| 0:40–2:10 | 坐标变换与 PCL 管线，重点解释为何用位姿而不是固定平移 |
-| 2:10–3:40 | 圆拟合、几何筛选、同柱分片合并 |
-| 3:40–5:00 | 近距过滤和近场单层部分弧，解释正常阈值与受限回退 |
-| 5:00–6:20 | 失败案例：同柱重复、贴柱丢失、单槽回调覆盖 |
-| 6:20–7:40 | 静态/移动 bag 指标、实时静态指标和 `valid=false` 恢复 |
-| 7:40–8:50 | mock/回放展示和逐阶段日志 |
-| 8:50–9:40 | 未完成近柱真实闭环，交接到避障安全层 |
-
-## 11. 学习体会（基于代码事实，不虚构亲历）
-
-可以这样讲：
-
-> 点云部分最大的学习点不是背出 PCL 管线，而是知道每一步会丢掉什么信息。距离下限会丢掉贴柱回波，体素会模糊小半径，统计去噪会丢掉稀疏部分弧，固定 ROI 会把任务边界写进配置，回调队列会丢掉来不及处理的扫描。另一点是“空结果”必须区分成功空帧和链路失效，否则下游会把漏检当成“前方无柱”。遇到近距离安全问题时，先看原始回波和逐阶段点数，再决定是改算法还是验证传感器视野；仅凭最终碰撞结果反复调阈值，容易牺牲远场精度且无法解释根因。
+1. 点云输出障碍，不控制飞机。
+2. 空数组与 `valid=false` 不同。
+3. 独立 timer 保证停流时持续 invalid。
+4. 近场部分弧回退只在受限条件使用。
+5. 有回波时联合近距制动有效；零回波是不可恢复的感知输入边界。

@@ -1,58 +1,169 @@
-# AirHust 第五关答辩材料
+# AirHust 第五关答辩材料入口
 
-> 最终候选代码快照：`cdda418`（评测分支）
+> 最终生产代码基线：`ef1e4fb`
+>
+> 最终整机候选：`b8afaae`（生产代码与基线一致）
+>
 > 整理日期：2026-12-05
-> 本目录只包含答辩文档，不改变实现、接口或测试结论。
+>
+> 材料范围：只包含 Markdown，不修改任务书 PDF、接口消息和生产 launch。
 
-这套材料供集成、视觉、点云、避障四个方向独立答辩，也供全队在答辩前进行交叉提问。每份指南都按同一顺序组织：负责内容、输入输出、原理、代码阅读路线、失败与修复、测试证据、现场演示、学习体会和评委问答。
+## 1. 第一次参加时按什么顺序读
 
-## 先读哪一份
+所有人先读：
 
-- 全队先读 [一页团队协作总览](team-overview.md)，统一任务目标、模块边界、证据状态和演示顺序。
-- 集成负责人读 [集成答辩指南](integration.md)。
-- 视觉负责人读 [视觉答辩指南](vision.md)。
-- 点云负责人读 [点云答辩指南](pointcloud.md)。
-- 避障负责人读 [避障答辩指南](avoidance.md)。
+1. [零基础术语手册](glossary.md)：ROS、坐标、`valid/visible`、setpoint、APF 等概念；
+2. [一页团队协作总览](team-overview.md)：四人的边界和整机结果；
+3. [答辩与演示脚本](demo-script.md)：两分钟、五分钟、十分钟讲稿和失败后备方案。
 
-## 答辩时必须守住的四个事实
+然后按角色深入：
 
-1. **任务主线只选择一个穿门或穿环流程。** 当前默认实现为两道门；`RETURN_CORRIDOR` 和“门、环双项都完成”没有启用，不能声称已经实现双项加分。
-2. **seed 42 有一次 committable 证据记录的完整主线通过。** 状态序列到达 `DONE`，二维码为 `doubao`，落点相对真实 `pad_doubao` 中心约 `0.223 m`。这是历史实飞证据，不代表当前 `cb197bd` 在 seed 7、2026 也已通过。
-3. **最终候选 `cdda418` 的三 seed 验收为 3/3。** seed 42、7、2026 均从 `INIT` 到 `DONE`，二维码依次为 `doubao`、`qianwen`、`pangu`，对应图片均正确。
-4. **近距制动已经通过算法和模拟验证，但真实整机硬制动尚无一次完整证据。** seed 42 的记录中，最近柱位附近没有形成对应的 `ObstacleArray`，所以不能把“最近距离较小”写成“近距安全层已在真机触发”。
-
-## 证据等级
-
-本目录统一使用以下四种标签，避免把不同强度的证据混在一起。
-
-| 标签 | 含义 | 可以怎么说 | 不能怎么说 |
-| --- | --- | --- | --- |
-| A：当前可重复回归 | 2026-12-05 在当前 Windows 工作区实际运行的纯 Python 测试 | “本次材料自检通过” | “ROS/Gazebo 已验收” |
-| B：已提交的实飞/回放记录 | 仓库 README、validation、Release 校验和与日志中有明确 commit、输入类型、seed 和时间窗 | “历史记录显示……” | “当前提交必然复现” |
-| C：离线样本或模型指标 | rosbag、静态图片、合成布局、模型测试集 | “在这个数据集上……” | “对所有随机场景都有效” |
-| D：未完成或待验证 | 代码已有设计但缺真实闭环、缺多 seed 或缺现场证据 | “已实现，尚未完成验收” | 把设计意图当作通过结果 |
-
-## 本次材料自检
-
-2026-12-05 在当前工作区只读执行了以下回归：
-
-| 范围 | 命令或方式 | 结果 |
+| 角色 | 必读材料 | 包内代码手册 |
 | --- | --- | --- |
-| 集成纯状态机 | `python src/mission_control/test/test_state_machine.py` | 47/47 通过 |
-| 集成启动契约 | `python src/mission_control/test/test_evaluation_contract.py` | 6/6 通过 |
-| 随机 seed 选择 | `python src/airhust_complete_mission/test/test_spawn_seed.py` | 2/2 通过 |
-| 避障 APF 核心 | `python src/planning_avoidance/tests/test_apf_core.py` | 44/44 通过 |
-| 避障 ROS 节点桩 | `python src/planning_avoidance/tests/test_avoidance_node.py` | 66/66 通过 |
-| 避障自检逻辑 | `python src/planning_avoidance/tests/test_selfcheck.py` | 26/26 通过 |
-| 避障布局回归 | `python src/planning_avoidance/tests/test_layout_regression.py` | 100 布局 × 5 航线 = 500/500 通过 |
-| 视觉纯 Python 检测与几何 | 六个 `test_*.py` 离线测试 | 30/30 通过 |
-| 点云 C++/ROS | 当前 Windows 无 ROS/PCL，未执行 | 只引用 CI、VM 和历史记录，不声称本次通过 |
-| `catkin_make`、ROS mock、Gazebo | 当前 Windows 环境不可执行 | 待 Linux/Noetic VM 或干净克隆现场验收 |
+| 集成 | [集成答辩指南](integration.md) | [mission_control 零基础手册](../../src/mission_control/docs/defense-guide.md) |
+| 视觉 | [视觉答辩摘要](vision.md) | [perception_vision README](../../src/perception_vision/README.md) |
+| 点云 | [点云答辩摘要](pointcloud.md) | [perception_pointcloud README](../../src/perception_pointcloud/README.md) |
+| 避障 | [避障答辩摘要](avoidance.md) | [planning_avoidance README](../../src/planning_avoidance/README.md) |
 
-## 推荐答辩主线
+做证据核对时再读：
 
-团队演示不要从参数表开始。建议先用 45 秒说明比赛任务和四个模块的单向数据流，再用一条 seed 42 的成功状态序列建立主线，随后由四个成员分别回答“你负责哪一段、输入从哪里来、输出到哪里去、失败时谁兜底”。最后主动说明多 seed 与双项加分未完成，展示团队知道边界而不是回避边界。
+- [最终验收报告](../final-acceptance.md)；
+- [提交评测就绪度](../evaluation-readiness.md)；
+- [集成验证记录](../../src/mission_control/docs/validation.md)；
+- [接口契约](../interfaces.md)。
 
-建议总口径：
+模块包的最终代码讲解以包内 `README` 指向的“答辩与代码讲解手册”为准；根目录模块摘要用于十分钟演示和交叉提问。
 
-> 我们完成的是一条以穿门为主线的可集成任务链：点云把柱体变成 `ObstacleArray`，避障把目标和障碍变成唯一 setpoint 流，视觉把二维码、图片和门环变成任务观测，mission_control 负责状态和 MAVROS 服务。最终候选已在 seed 42、7、2026 三轮完成 `INIT -> DONE`；门加环双项流程仍未启用。
+## 2. 当前可以统一宣布的结论
+
+### 完成
+
+- 最终候选 seed 42、7、2026 三个不同布局均到达 `DONE`；
+- 三道二维码分别为 `doubao`、`qianwen`、`pangu`；
+- 默认两道门链路、QR、PAD、LAND 全部走通；
+- 动态首门布局和六点搜索已进入最终代码；
+- “稳定途中门道 hint”在 seed 42、2026 真实触发；
+- gate/2 越窗后可以回到安全对齐搜索，不再在旧窗外路径死等；
+- 视觉 PR #113 后，seed 2026 默认 launch 两门错侧为 0；
+- seed 2 原始相机架次 PASS，视觉发布链完成独立审计；
+- 该生产代码基线 CI 通过，文档收尾时重新执行集成 `61/61 + 6/6` 通过。
+
+### 未完成或不能宣称
+
+- 不是最终 10/10 seed；
+- 不是门 + 环双项加分；
+- 不是近柱 Livox 零回波已修复；
+- 不是 #47 的全部受控失锁/固定偏航/异常注入实验已穷尽；
+- 不是最终 `ef1e4fb` 全工作区仍然等于历史 258 项测试；
+- 不是最终三 seed 已重新计算全部落点误差和碰撞净空。
+
+## 3. 三分钟必须背下的数据
+
+| seed | QR | 结果 | 关键说明 |
+| ---: | --- | --- | --- |
+| 42 | `doubao` | DONE 69.60 s | 30.85 s 真实触发途中 hint |
+| 7 | `qianwen` | DONE 73.50 s | 第二个随机布局，完整两门和降落 |
+| 2026 | `pangu` | DONE 75.45 s | 32.00 s 触发 hint；#113 后两门无错侧 SAFE_HOLD |
+| 2 | `doubao` | DONE 92.85 s | 原图诊断 PASS；hint 未触发，正常 point4 三帧锁存 |
+
+最终候选最小遥测目录：
+
+```text
+~/airhust_data/final-10seed-b8afaae/seed42-20261205-141950/
+~/airhust_data/final-10seed-b8afaae/seed7-20261205-142956/
+~/airhust_data/final-10seed-b8afaae/seed2026-20261205-143959/
+```
+
+seed 2 证据：
+
+- [raw bag](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/seed2-pr114-pass-raw-camera-20261205.bag)
+- raw SHA-256：
+  `f490edf57d092fa464c1b039045afab7d7852f5619e670308f76a21656b3c5bf`
+- [visual audit](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/seed2-pr114-pass-visual-audit-20261205.tar.gz)
+- visual audit SHA-256：
+  `9e765d8e0831059c1249dc6cf669c25195b3d0b2f44006bddf0ae29b5590bd3e`
+
+seed 42 hint 审计：
+
+- [minimal telemetry](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/seed42-pr114-hint-pass-minimal-telemetry-20261205.bag)
+- telemetry SHA-256：
+  `a37fe46684608c0bb53a4ba41d382d5c639d8dd4e3303ea8b85d69df70e4675e`
+- [visual audit](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/seed42-pr114-hint-pass-visual-audit-20261205.tar.gz)
+- visual audit SHA-256：
+  `65d69f3351ec49013d36b282110b50a5bc19a30abaa038f3695e04fc9209ba9e`
+
+#113 seed 2026 原图证据：
+
+- [evidence tar](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/pr113-seed2026-evidence-20261205.tar.gz)
+- audit SHA-256：
+  `292b309ab26462b8f59126087c6814e393ba17eb58421fc2714ad9d367b027fa`
+- [raw bag](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/pr113-seed2026-final-raw-camera-20261205.bag)
+- raw bag SHA-256：
+  `7c160aa1c5b596d88031da0051685f17043659c4b93bbf20f418264d15e833e7`
+
+下载入口统一在 GitHub Release `m2-sim-data-v1`。答辩展示时应先用下载文件重新核对 SHA-256。
+
+## 4. 证据等级
+
+| 等级 | 本项目例子 | 能证明 | 不能证明 |
+| --- | --- | --- | --- |
+| 当前逻辑回归 | 集成 `61/61 + 6/6` | 状态、时序、启动契约在当前文件上通过 | Gazebo 实际飞行 |
+| 最终 CI | `ef1e4fb` run `47491585056` | 干净 CI 构建/测试 | PX4 动力学和真实传感器 |
+| 同输入回放 | 视觉原图与位姿回放、点云 bag | 指定输入下算法和接口行为 | 新 seed 必复现 |
+| 最终整机 | 42/7/2026、seed2 | 已列布局的真实闭环 | 10/10 或所有未跑布局 |
+| 历史整机 | `cdda418` 258 tests、旧落点和净空 | 历史阶段曾达到 | 最终提交同数字且新复测 |
+| 设计说明 | “计划支持门环双项” | 代码中保留什么 | 已经实现和验收 |
+
+**唯一可接受的答辩方式：** 先说证据属于哪一级，再给结论。不能把设计、单测、历史实飞和最终多 seed 混成一句“都完成了”。
+
+## 5. 最终代码包含哪些关键修复
+
+| PR/提交 | 修复 | 答辩价值 |
+| --- | --- | --- |
+| #106/#107 | 动态首门布局和原子 run_id 参数 | 随机门不再只依赖 seed42 固定点 |
+| #109/#112/#110 | 预测锚定、episode 锚点闩锁、恢复去抖 | 抑制 SAFE_HOLD 重入漂移和门区振荡 |
+| #111 | 越窗后回到对齐 | 不再要求飞机在窗外满足旧 CROSS blocker |
+| #113 | 第二门侧墙误识别修复 | seed 2026 门/2 错侧从 63 个可见 stamp 降为 0 |
+| #114 | 稳定途中 hint 和空流重新搜索 | 已看到门时不再因未到旧点而错过；越窗安全位置可恢复搜索 |
+| #115 | 视觉最终证据文档 | 把发布链审计和证据边界归档 |
+
+不要说某个 PR 由整个团队共同“随手修了”。要说明输入现象、根因、修改边界和证据。
+
+## 6. 上台前自检
+
+### 当前材料自检
+
+2026-12-05 在 `ef1e4fb` 文档工作区执行：
+
+| 项 | 结果 |
+| --- | --- |
+| `python src/mission_control/test/test_state_machine.py` | 61/61 |
+| `python src/mission_control/test/test_evaluation_contract.py` | 6/6 |
+| Python 3.8/当前环境语法 | 以仓库 CI 和本地执行结果为准 |
+| Gazebo | 本轮未启动，避免扩展验证和争用 |
+
+### 个人自检
+
+- [ ] 能不用稿说出自己的输入、输出和失败边界；
+- [ ] 能解释一个真实失败案例，不只讲成功；
+- [ ] 能说出自己模块“不负责什么”；
+- [ ] 能指出对应代码文件和至少两个测试/证据；
+- [ ] 能区分当前三 seed 与历史 cdda418；
+- [ ] 遇到不知道的细节，会指向 `validation.md`、Release 和代码，而不是临场编数字。
+
+## 7. 推荐答辩顺序
+
+1. **40 秒总览**：任务、四人分工、四条数据流；
+2. **2 分钟主线**：起飞、柱区、两道门、QR、PAD、LAND；
+3. **每模块 60–90 秒**：负责什么、核心算法、一个失败案例；
+4. **90 秒证据**：最终三 seed、seed2、hint、#113、CI；
+5. **40 秒边界**：10-seed、门环双项、近柱回波、受控异常实验；
+6. **20 秒收尾**：安全优先、证据可核验、基础主线可提交。
+
+## 8. 推荐统一开场
+
+> 我们完成的是一条以穿门为主线的可集成任务链。点云把 Livox 回波变成 `map` 系障碍，视觉把门、二维码和地面图片变成任务观测，mission_control 决定阶段和目标，planning_avoidance 是唯一 setpoint 发布者。最终候选在 seed 42、7、2026 三个不同布局上都到 DONE，seed 2 原图架次也通过并完成视觉审计。当前我们主动保留 10-seed、门环双项和近柱原始零回波这些边界，不把设计意图写成验收结果。
+
+## 9. 推荐统一收尾
+
+> 这套系统最重要的不是“最后显示 DONE”，而是每个 DONE 都能回溯到 commit、seed、感知输入、状态迁移和控制输出。我们也有意保留失败边界：数据无效就 SAFE_HOLD，恢复需要连续稳定输入，无法恢复就 ABORT。这样评委会看到一条可解释、可验证、没有使用测试真值控制飞机的基础主线。

@@ -1,234 +1,425 @@
 # 集成答辩指南
 
-负责人口径：集成负责人 @HZ7-cat。这里的“集成”不是把所有代码归自己写，而是维护任务主线、接口接线和最终证据。
+> 深读版：[mission_control 零基础答辩与代码讲解手册](../../src/mission_control/docs/defense-guide.md)
+>
+> 本文用于十分钟团队演示和集成负责人单独答辩。
 
 ## 1. 30 秒开场
 
-> 我负责把点云、视觉、避障和飞控串成一条可判定、可恢复的任务链。`mission_state_machine.py` 只做任务决策，`mission_node.py` 只做 ROS 翻译；状态变化后发布目标和状态，避障是唯一 setpoint 发布者，模式、解锁和降落服务由我方调用。我们不以“脚本都启动了”作为集成成功，而以同一 seed 下状态、感知、setpoint 和落点真值能否对应起来作为证据。
+> 我负责把点云、视觉、避障和飞控串成一条可判定、可恢复的任务链。`mission_state_machine.py` 只做任务决策，`mission_node.py` 只做 ROS 消息和服务适配；任务节点发布目标与状态，避障是唯一 setpoint 发布者。我们不是以“所有脚本都启动了”作为集成成功，而是以同一 seed 下感知、状态、控制输出和最终 DONE 能对应起来作为证据。
 
-## 2. 具体负责的工作
+## 2. 我负责什么
 
-可从 git 历史和代码中核对的集成工作包括：
+| 工作 | 具体内容 | 证据 |
+| --- | --- | --- |
+| 任务状态机 | 16 个接口状态、目标、迁移、失败恢复 | `mission_state_machine.py` |
+| ROS 适配 | 六个订阅、两个 Publisher、三个 MAVROS Service | `mission_node.py` |
+| 完整启动 | 地图、视觉、点云、避障、任务一次接入 | `bringup.launch` |
+| 门区集成 | 动态首门、六点搜索、hint、越窗重新对齐 | #106/#107/#111/#114 |
+| 安全恢复 | 滞回 blocker、2 s 去抖、ABORT 边界 | #110 |
+| 多 seed 验收 | 42/7/2026 和 seed2 原图架次 | `validation.md` |
+| 共享接口 | `docs/interfaces.md`、地图布局服务 | run_id 原子参数、消息语义 |
 
-| 工作 | 证据 |
-| --- | --- |
-| 建立任务拆解、接口契约、seed 复现和公共数据基线 | `docs/task-breakdown.md`、`docs/interfaces.md`、`docs/m2-baseline.md`；`a21fad7` 接通 seed |
-| 实现 ROS 无关的状态机与 ROS 适配层 | `mission_state_machine.py`、`mission_node.py`；最小状态机与接线 commit `60e259f` |
-| 接入真实视觉、点云、避障节点 | `bringup.launch` include 四包；联调记录见 `src/mission_control/docs/validation.md` |
-| 处理首门观测、第二门交接、QR 与图片误标 | `be9d883`、`33a6209`、`4bee9ef`、`f9eee83`、`cb197bd` 等 |
-| 组织 seed 42 整机复飞并记录证据 | `aecc06f`、`e4e2d86`；`validation.md` 的 live_gazebo 记录 |
-| 明确未完成项，防止用真值或历史位姿掩盖失败 | 状态机静态边界测试、`RETURN_CORRIDOR` 默认拒绝、失效即 `SAFE_HOLD` |
+我不负责：
 
-集成负责人还维护地图包和启动入口，但答辩时应把“上游地图随机生成”和“本组任务逻辑”分开说，不能把任务书或上游代码写成自己原创。
+- 识别门、QR 或图片；
+- 从 Livox 点云拟合柱体；
+- 生成底层 setpoint；
+- 订阅 Gazebo 或 `/mission/qr_text` 真值控制飞机。
 
-## 3. 输入、输出与集成边界
+## 3. 输入输出
 
 ### 输入
 
-- `/mavros/local_position/pose`：`map` 系位姿，超时 `0.5 s`。
-- `/mavros/state`：飞控连接、模式、解锁状态，接收时间超时 `1.0 s`。
-- `/mavros/setpoint_raw/target_local`：确认 OFFBOARD 前避障已有稳定输出，且飞行中 setpoint 反馈仍新鲜。
-- `/pointcloud/obstacles`：柱区障碍有效性；`CROSS_OBSTACLES` 中超时或 `valid=false` 立即 `SAFE_HOLD`。
-- `/vision/passage_targets`：当前门/环类型、编号、可见性、中心位姿，超时 `0.6 s`。
-- `/vision/recognitions`：`qr:<类别>` 和 `pad:<类别>`，QR/PAD 阶段超时进入安全流程。
+| Topic | 用途 | 失败时 |
+| --- | --- | --- |
+| `/mavros/local_position/pose` | map 位姿 | 无效/0.5 s 超时 SAFE_HOLD |
+| `/mavros/state` | 连接、解锁、模式 | 1 s 超时 SAFE_HOLD；断连 ABORT |
+| `/mavros/setpoint_raw/target_local` | 检查避障流存活 | 0.5 s 超时 SAFE_HOLD |
+| `/pointcloud/obstacles` | 柱区状态 | invalid/fresh 失败 SAFE_HOLD |
+| `/vision/passage_targets` | 门环可见性和中心 | 流 invalid/超时 SAFE_HOLD |
+| `/vision/recognitions` | QR/PAD | 流 invalid/超时 SAFE_HOLD |
 
 ### 输出
 
-- `/mission/goal`：`geometry_msgs/PoseStamped`，`map` 系，latch。
-- `/mission/state`：`std_msgs/String`，变化立即发、约 1 Hz 重复，latch。
-- MAVROS 服务：`/mavros/set_mode`、`/mavros/cmd/arming`、`/mavros/cmd/land`。
+| Topic/Service | 类型 | 规则 |
+| --- | --- | --- |
+| `/mission/goal` | PoseStamped | map 系，latch，不发布 setpoint |
+| `/mission/state` | String | 变化立即、约 1 Hz 重复、latch |
+| `/mavros/set_mode` | Service | 请求 OFFBOARD |
+| `/mavros/cmd/arming` | Service | 解锁 |
+| `/mavros/cmd/land` | Service | 请求降落 |
 
-### 明确不负责
+静态测试 `RosBoundaryTest.test_production_publishers_and_forbidden_interfaces` 会检查生产节点只有这两个 Publisher，且没有订阅 Gazebo 真值或 `/mission/qr_text`。
 
-- 不发布 `/mavros/setpoint_raw/local`。
-- 不订阅 Gazebo 真值或 `/mission/qr_text`。
-- 不自行识别目标，也不直接修改障碍列表。
-- 不用 `visible=false` 的历史位姿开始/恢复对齐；只有完整对齐后的单次有界 `CROSS` 可沿用锁存中心。
-- 不用 wall time 代替 ROS time。
+## 4. 架构：纯逻辑层 + ROS 适配层
 
-这条边界在 `RosBoundaryTest.test_production_publishers_and_forbidden_interfaces` 中被静态检查，答辩时可以直接指出测试名。
+### `mission_state_machine.py`
 
-## 4. 方案原理
+- 不 import `rospy`；
+- 输入 `PoseSample`、`ObstacleBatch`、`PassageBatch`、`RecognitionBatch` 等 dataclass；
+- 输出 `Goal`、状态和 `ServiceRequest`；
+- 可在没有 ROS/Gazebo 的机器确定性运行测试。
 
-### 4.1 纯逻辑层与 ROS 层分离
+### `mission_node.py`
 
-`mission_state_machine.py` 不导入 `rospy`。它接收 `PoseSample`、`FlightStateSample`、`ObstacleBatch`、`PassageBatch`、`RecognitionBatch`，输出 `Goal`、状态变化和 `ServiceRequest`。因此 45 项任务状态测试可以在没有 ROS 的机器上运行。
+- 从 ROS 私参构造 `MissionConfig`；
+- 回调只做消息转换和缓存；
+- 约 20 Hz 调 `machine.update(now)`；
+- 状态版本变化或 1 秒重复时发布 state；
+- goal 版本变化时发布 goal；
+- 同步调用三个 MAVROS Service，再把成功/失败回填。
 
-`mission_node.py` 是薄适配层：
+**答辩短句：** 任务决定和通信解耦后，状态机可以测，ROS 层可以静态审计，异常也不会藏在回调里。
 
-1. 把 ROS 消息转成 dataclass。
-2. 在每个定时 tick 调用 `machine.update(now)`。
-3. 状态或目标版本变化时发布。
-4. 取出服务请求并调用 MAVROS，再把成功或失败回填状态机。
+## 5. 一次 tick 的准确顺序
 
-这种拆分的价值是：任务逻辑可以在 ROS 不稳定、Gazebo 未启动甚至 Windows 上复现；ROS 层只承担消息编解码和服务调用。
-
-### 4.2 单入口状态迁移
-
-所有正常状态切换都经过 `_transition()`。它除了改 `state`，还负责：
-
-- 记录 `state_since` 和 `state_version`；
-- 给新状态设置初始目标；
-- 进入 `SAFE_HOLD` 时记录中断状态和原因；
-- 进入 `ABORT` 时记录不可恢复原因并尝试降落；
-- 清空或保留门观测连续计数。
-
-答辩时不要只说“有一个状态机”，要能说明所有状态切换集中到一个出口，避免多个 handler 各自改状态导致版本和日志不一致。
-
-### 4.3 主状态序列
-
-| 状态 | 决策 |
-| --- | --- |
-| `INIT` | 等待 FCU、`map` 位姿和连续 1 s setpoint 反馈；请求并确认 OFFBOARD |
-| `TAKEOFF` | 解锁，目标 `(0,0,1.2)` |
-| `HOVER_3S` | 在 XY/Z 容差内累计 3 s |
-| `CROSS_OBSTACLES` | 要求障碍输入新鲜且有效，先在 `x=0.5` 爬升到 2.0 m，再到 map `x=6.5` |
-| `GATE_ALIGN` | 当前门未入画时依次检查中心/左/右三条门道；可见且稳定后到门前 0.8 m |
-| `GATE_CROSS` | 沿对齐时锁存的中心到门外 0.8 m；近平面失锁不更新位置 |
-| `QR_INSPECT` | 在 `(13,0,1.2)` 要求同一 QR 标签连续 3 个不同图像周期 |
-| `PAD_SEARCH` | 依次搜索 `(15,2)`、`(15,0)`、`(15,-2)`，只接受 `pad:<QR类别>` |
-| `PAD_APPROACH` | 对准图片中心，进入 `LAND` 前再次确认新鲜匹配 |
-| `LAND` | 调用 land 服务，在低高度持续稳定后进入 `DONE` |
-| `SAFE_HOLD` | 撤下前进目标，修复输入后回顾中断状态；5 s 不恢复则 `ABORT` |
-| `ABORT` | 终止任务，可降落时调用 land |
-
-`RETURN_CORRIDOR` 在枚举中存在，但 `MissionConfig.validate()` 会拒绝 `return_corridor_enabled=true`，因此不能把“枚举存在”说成“双项流程已实现”。
-
-### 4.4 门观测的核心逻辑
-
-真实相机在柱区出口可能还看不到门，所以首门不是一进 `GATE_ALIGN` 就要求精确门中心：
-
-1. 视觉流有效但当前门未跟踪时，飞到首门观测区域 `x=8.05 m`。
-2. 以任务书 1 m 门道间距依次检查 `y=2.50`、`1.50`、`3.50 m`；每点给 6 s 原地偏航扫描。
-3. 必须完整 XYZ 到当前搜索点；六个几何航点都无目标才 `SAFE_HOLD`。
-4. 获得当前门连续 3 个不同图像时间戳的 `visible=true` 后锁存中心和高度，移动到门前 0.8 m；
-   此后视觉 `visible=false` 不更新位置，但视觉流仍须有效。
-5. 穿越阶段离横向/高度窗口立即进入 `SAFE_HOLD`；恢复仍要求新鲜视觉输入和窗口内位姿。
-   已越过门中心且输入新鲜时可确认越门并交接。
-
-第二门使用独立的观测点 `(10.48, 2.50, 2.28)` 和同样的事件逻辑。首门与第二门都完成才进入 `QR_INSPECT`。
-
-## 5. 贴合真实函数的代码阅读路线
-
-建议严格按以下顺序，不要先陷入全部参数：
-
-1. `src/mission_control/scripts/mission_state_machine.py:14` 的 `States`：确认 16 个合法字符串。
-2. `mission_state_machine.py:84` 的 `MissionConfig`：理解超时、容差、观测点、`passage_mode`。
-3. `mission_state_machine.py:386` 的 `update()`：每个 tick 的唯一入口。
-4. `_begin_tick()`、`_check_global_failures()`、`_flight_precheck()`：先看公共安全。
-5. `_update_takeoff()`、`_update_hover()`、`_update_cross_obstacles()`：主线前半段。
-6. `_update_passage_align()`、`_current_passage_target()`、`_update_passage_cross()`：门环状态。
-7. `_gate_observation_pending()`、`_track_passage_visibility()`、`_gate_cleared_in_hold()`：最容易被追问的观测、连续可见和越门判定。
-8. `_update_qr_inspect()`、`_update_pad_search()`、`_update_pad_approach()`、`_update_land()`：视觉到降落。
-9. `_update_safe_hold()`、`_recovery_blockers()`、`_transition()`：失败和单出口。
-10. `src/mission_control/scripts/mission_node.py:90` 起：ROS 回调、目标发布、服务调用。
-
-一句话读法：每个状态 handler 只回答三件事——它在等什么、当前目标是什么、满足什么条件后走哪个出口。
-
-## 6. 关键失败案例与修复
-
-| 失败现象 | 根因 | 修复 | 当前证据 |
-| --- | --- | --- | --- |
-| PX4 SITL 尚未 ready 就解锁，3 次失败后 ABORT | 状态机重试窗口与 SITL 启动时间不匹配 | bringup 将动作超时调到 12 s、服务最大失败数调到 10 | seed 42 后续可完成解锁和起飞；属于启动容错经验值 |
-| 非法识别 mock 导致 `QR_INSPECT/SAFE_HOLD` 振荡 | mock 在 `SAFE_HOLD` 时改发合法空数组，输入语义变了 | mock 持续注入非法输入；状态机恢复仍要求新鲜有效流 | ROS mock invalid recognition 场景修复后只进一次 `SAFE_HOLD` 再 ABORT |
-| 首门刚看到一帧就切精确对齐，随后失锁 | 单帧可见和未完整 XYZ 到位 | 完整 XYZ 到安全搜索点，连续 3 个不同时间戳可见后才提交 | 纯逻辑 47/47；最终三 seed 均完成 |
-| 穿越中门出画，状态机回跳或卡在 SAFE_HOLD | 近平面必然短暂失锁，却被要求持续可见 | 稳定观测后锁存中心和高度，先到门前对齐点，再完成一次固定距离穿越；视觉流、横向/高度窗口仍检查 | visible=false 穿越、未提交中心、离窗和流超时回归 |
-| 第二门未出现在画内，不能从首门直接去对齐点 | 门间视野和地图几何差异 | 第二门独立观测点、连续可见后才精确对齐 | 历史 seed 42 两门完整通过 |
-| 随机门在其他门道，固定观测点连续 274 帧看不到门心 | 观测位置只覆盖 seed 42 的中心门道，不等于门检测失效 | 按任务书几何主动搜索三条门道，仍要求新鲜可见后才穿越 | seed 7 回放证据定位；三点搜索由纯逻辑覆盖，整机待复飞 |
-| 近柱顶时 Livox 数秒没有回波，感知无法输出障碍 | 传感器可见性随位置和高度退化 | 柱区入口先爬升到 2.0 m，任务书柱高 1.5 m；APF 和输入有效性仍保留 | 设计保留约 0.35 m 最坏中心净空，整机待复飞 |
-| 二维码区域被 YOLO 识别成降落图片，最终落在 QR 附近 | 图片检测器对图案有交叉误报 | QR 框内候选排除、PAD 候选位置容差、LAND 前与 `pad:<QR类别>` 新鲜匹配复核 | #88 回放把同类错误 `pad:doubao` 33 次降到 0，QR `doubao` 仍保留 20 次 |
-| 感知超时后仍拿旧目标前进 | 只看 latch 或 last message，不看时效 | 每类输入检查 `header.stamp`；`SAFE_HOLD` 恢复需重新过输入检查 | 位姿、障碍、门、识别超时测试 |
-| map 原点重置被静默接受 | 无独立定位世代号 | 用位置跳变与最大速度粗检，超限 ABORT | FCU 断连/map jump 测试；不能声称识别所有静默重置 |
-
-## 7. 测试证据与边界
-
-### 当前可执行回归
-
-2026-12-05 本机执行 `python src/mission_control/test/test_state_machine.py`：**47/47 通过**。测试覆盖正常门主线、空识别、重复时间戳、输入断流、非法标签、QR 三个周期、PAD 类别和候选区、LAND 前复核、六点双高度搜索、稳定观测提交、门环失锁、`SAFE_HOLD` 恢复、ABORT、服务失败、位姿超时、状态集合和生产发布边界。另有启动契约 6/6、随机 seed 选择 2/2。
-
-### 历史 ROS mock
-
-`src/mission_control/docs/validation.md` 记录 Linux VM 曾执行 24 项 rostest，0 errors/0 failures，并对 normal、empty、stalled、invalid 等场景做了 ROS mock。该记录能证明 ROS 适配层的服务 mock 和状态发布曾工作，不证明 Gazebo 飞行动力学。
-
-### seed 42 整机
-
-历史提交 `4e5bef1` 的记录为：
-
-- 状态链：`INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES -> GATE_ALIGN -> GATE_CROSS -> GATE_ALIGN -> GATE_CROSS -> QR_INSPECT -> PAD_SEARCH -> PAD_APPROACH -> LAND -> DONE`
-- 二维码：`doubao`
-- 完成时间：`75.752 s`
-- 最终 Gazebo 真值位置约 `(5.278, -3.998, 0.059)`，`pad_doubao` 中心 `(5.5, -4.0)`，水平误差约 `0.223 m`
-- 柱区最近水平中心距记录 `0.4012 m`，未发现进入柱体投影
-
-这是早期单架次历史记录。最终候选 `cdda418` 已再次完成 seed 42，并补齐 seed 7、2026；
-三轮均 `INIT -> DONE`，三 seed 为 **3/3**。每轮 LAYOUT、QR、状态、遥测和 Gazebo
-真值复核见 `validation.md`。
-
-## 8. 现场演示方案
-
-### 方案 A：只演示可重复逻辑，风险最低
-
-```bash
-python src/mission_control/test/test_state_machine.py
-roslaunch mission_control bringup.launch seed:=42 gui:=false
-rostopic echo /mission/state
-rostopic echo /mission/goal
+```text
+update(now)
+ -> _begin_tick
+    检查 ROS time、接收输入
+ -> _take_pending_recognitions
+    每个图像批次只消费一次
+ -> _check_global_failures
+    Service 连续失败、map 跳变
+ -> INIT/SAFE_HOLD/ABORT/DONE 分支
+ -> _flight_precheck
+    FCU、pose、setpoint、armed、OFFBOARD
+ -> _dispatch_active_state
+    运行当前状态 handler
 ```
 
-前一条应显示 47/47。若现场只允许短演示，不必等待真实飞行，改为展示三 seed 状态日志和几何复核。
+每个 handler 只回答：
 
-### 方案 B：展示历史主证据
+1. 当前在等什么；
+2. 当前 goal 是什么；
+3. 什么条件换成哪个状态；
+4. 输入失败是否 SAFE_HOLD/ABORT。
 
-准备三样东西：
+## 6. 主状态表
 
-1. `validation.md` 中 `4e5bef1` 的完整状态序列和时间。
-2. seed 42 的两道门、QR 连续三帧、`PAD_APPROACH -> LAND -> DONE` 日志片段。
-3. 原始 Livox Release 的下载链接和 SHA-256：`2b3eeed1e2c51b000cab01411360ce3192f18f75c3b3dda16753ad26cca74da2`。
-
-展示时先说“这是历史架次”，再指出 commit、seed、输入类型和时间窗。禁止把回放日志说成现场实时飞行。
-
-### 方案 C：完整实时 launch
-
-必须依次确认：
-
-- 只有一个 Gazebo，没有并行占用。
-- `/livox/lidar`、`/usb_cam/image_raw`、`/usb_cam/camera_info`、`/mavros/local_position/pose` 持续出帧。
-- `/mavros/setpoint_raw/local` 在 OFFBOARD 前已有稳定流。
-- `/vision/passage_targets` 和 `/vision/recognitions` 外层层级时间有效。
-- 准备中止方案和安全观察人。
-
-如果实时环境未就位，不要临场重新装依赖或启动第二个 Gazebo。改播备份证据。
-
-## 9. 评委会追问与参考回答
-
-| 问题 | 参考回答 | 易错点 |
+| 状态 | 进入后做什么 | 正常离开 |
 | --- | --- | --- |
-| 为什么把状态机和 ROS 分开？ | 决策逻辑可脱离 ROS 做确定性回归，ROS 层只做消息和服务翻译；飞控未启动时也能复现异常状态。 | 不要说“Python 方便”作为唯一原因。 |
-| `latch=true` 是否意味着数据一直有效？ | 不是。latch 只保留最后一条消息，任务仍按 `header.stamp` 检查时效。 | 混淆“收到消息”和“数据新鲜”。 |
-| 为什么无人机制造 20 Hz setpoint，而任务节点只有 20 Hz 更新？ | setpoint 连续流由 planning_avoidance 30 Hz 维护；mission 的 20 Hz 是任务状态检查频率，两者职责不同。 | 不要说 mission 也在发控制。 |
-| 为什么门不可见时还能继续一小段？ | 只有安全观测点完整 XYZ 到位并连续看到 3 帧，才提交一次门中心、先到固定对齐点，再完成固定方向/距离穿越；视觉流失效或横向/高度离窗立即停。 | 把任意旧位姿都当成 commit，或无限延长穿越。 |
-| 为什么需要 3 帧？ | 单帧可能有瞬时错配；要求不同 image stamp，重复回调或重复时间戳不增加计数。 | 说成“连续 3 秒”。实际是 3 个不同图像周期。 |
-| 为什么有 `SAFE_HOLD` 后还会 `ABORT`？ | `SAFE_HOLD` 是可恢复悬停；5 s 内输入仍不恢复，长时间悬停也可能危险，因此终止。 | 把 `SAFE_HOLD` 当永久状态。 |
-| seed 42 通过是否足够？ | 不够。最终候选已另跑 seed 7、2026，三轮都到 `DONE`；答辩仍应列出每轮 QR 与落点。 | 只用 seed 42 代表随机布局。 |
-| 双项门环为什么没演示？ | 默认模式选门，`RETURN_CORRIDOR` 明确禁用；双项需要额外的返回、状态切换和两套证据，当前没有。 | 指着枚举说已经完成。 |
-| 为什么有 QR 真值时不能直接订阅？ | 真值只能用于测试断言。控制链订阅真值会绕过视觉任务，无法证明视觉功能。 | 说“为了提高稳定性”而承认作弊。 |
-| 哪些数据你认为最不可靠？ | 近门可见性、近柱 Livox 回波、map 原点和时间同步；这些都已做失败保护，但仍是下一轮验收重点。 | 只答“视觉不好”，没有接口层面的原因。 |
+| INIT | 等飞控、map pose、连续 1 s setpoint，请求 OFFBOARD | TAKEOFF |
+| TAKEOFF | 解锁，到 `(0,0,1.2)` | HOVER_3S |
+| HOVER_3S | 容差内累计三秒 | CROSS_OBSTACLES |
+| CROSS_OBSTACLES | 要求障碍 valid/fresh；先到 `(0.5,0,2.0)`，再穿到 x=6.5 | GATE_ALIGN |
+| GATE_ALIGN | 动态观测点/六点搜索；完整 XYZ 到点；三不同 stamp 锁存 | GATE_CROSS |
+| GATE_CROSS | 以锁存中心做有限穿越；检查横向/高度窗口 | 下一门或 QR_INSPECT |
+| QR_INSPECT | 同标签三不同图像周期 | PAD_SEARCH |
+| PAD_SEARCH | 三图片区搜索 QR 对应类别 | PAD_APPROACH |
+| PAD_APPROACH | 候选区/类别/新鲜度；LAND 前复核 | LAND |
+| LAND | 调 land；低高度稳定 1 s | DONE |
+| SAFE_HOLD | 保存中断状态，等所有 blocker 连续清除 2 s | 原状态/重新对齐 |
+| ABORT | 记录终止原因，能降落时请求 land | 终态 |
 
-## 10. 8–10 分钟讲解结构
+`RETURN_CORRIDOR` 只保留名字，`MissionConfig.validate()` 会拒绝开启。
+
+## 7. 单出口 `_transition()`
+
+状态不能由各 handler 随意赋值。`_transition()` 统一负责：
+
+- 验证新状态在接口集合；
+- 更新 `state_since` 和 `state_version`；
+- 设置新状态初始 goal；
+- SAFE_HOLD 保存 `resume_state`、进入时刻和原因；
+- ABORT 保存原因并请求降落；
+- 切换观测几何时清空可见计数。
+
+这样 ROS 层只需要观察版本号，测试也只需检查统一出口，不会出现“状态变了但 goal/日志没变”的分裂。
+
+## 8. 动态首门与六点搜索
+
+### 输入
+
+地图包发布：
+
+```text
+/mission_layout/gate1
+  frame_id = map
+  x = 门平面 map x
+  y = 合法门道中心
+  run_id = 本轮启动标识
+```
+
+### 校验
+
+`MissionNode.try_load_layout_gate1()`：
+
+- 参数缺失或 run_id 未到：继续轮询；
+- 旧 run_id：状态 `wait`，不永久锁 fallback；
+- 当前 run 但 frame/数值/范围/lane 非法：一次性 warn，整组回退固定点；
+- 当前 run 合法：只采纳一次，之后不热更新。
+
+### 使用
+
+```text
+observe_x = gate1.x - 0.56
+observe_y = gate1.y
+observe_z = 1.60
+```
+
+布局只决定安全观测点，不产生可见中心、不直接作为穿越目标。
+
+### 搜索
+
+两个高度 × 三条合法 lane，每点最多 6 秒。首门从 1.60 m 到 2.28 m，第二门从 2.28 m 到 1.60 m。passage 流失效或六点耗尽进入 SAFE_HOLD。
+
+## 9. 稳定途中 hint
+
+真实失败：飞机还没到搜索点，但已经稳定看到当前门；旧逻辑持续 return，到超时换点后把计数清零。
+
+当前逻辑：
+
+1. 当前门已有连续 `visible_cycles` 个新鲜可见；
+2. 飞机尚未完整到当前搜索点；
+3. 视觉中心对应到任务书三条合法 lane 之一；
+4. 下一观测目标改到该 lane；
+5. 观测计时和可见计数清零；
+6. 仍要完整 XYZ 到点；
+7. 重新取得三个不同 stamp。
+
+hint 不是直接锁存或直接穿越，也不是读取真值。
+
+三 seed 中 seed 42 和 2026 实际触发；seed2 PASS 的正常路径则来自搜索点 4 三帧锁存。
+
+## 10. 三个不同 stamp 与锁存
+
+`_track_passage_visibility()` 只累计：
+
+- passage 数组 `valid=true` 且新鲜；
+- 当前 kind/index；
+- `visible=true`；
+- 新 stamp != 上一次 stamp。
+
+重复回调、latch 重读不增加计数。搜索点、布局或门 index 变化时清空，不能用“旧点 2 帧 + 新点 1 帧”拼成 3 帧。
+
+达到周期后保存：
+
+```text
+center = (target.x, target.y, align_z)
+```
+
+因此后续不再把每次视觉中心漂移直接送进控制。
+
+## 11. 对齐和有界穿越
+
+### GATE_ALIGN
+
+未锁存：
+
+- 先到安全观测点；
+- 完整 XY/Z 到位后才允许锁存；
+- 连续 3 个不同图像 stamp。
+
+锁存后：
+
+- `_update_committed_gate_alignment()` 前往 `(center.x-0.8, center.y, center.z)`；
+- 不再要求近门 `visible=true`；
+- passage 流仍必须 valid/fresh。
+
+### GATE_CROSS
+
+目标为 `(center.x+0.8, center.y, center.z)`。
+
+停止条件：
+
+- passage 流超时/无效；
+- 横向偏差 > 0.35 m；
+- 高度偏差 > 0.15 m；
+- 没有 committed center；
+- 近平面 `visible=false` 本身不改写中心。
+
+越窗不是“继续用旧中心”，而是撤下本次路径。
+
+## 12. 越窗后重新对齐
+
+`_retry_passage_alignment()`：
+
+1. 清当前门 alignment lock；
+2. 清 `gate_cross_center`；
+3. 搜索点、hint 和可见计数归零；
+4. 设置 `realign_after_cross`；
+5. SAFE_HOLD；
+6. resume 改 `GATE_ALIGN`。
+
+安全位置可能看不到门，因此这条专用路径允许“新鲜 valid 空 passage”恢复回搜索。普通 SAFE_HOLD 仍要求可见目标，不能把这条特例扩大到其他阶段。
+
+## 13. SAFE_HOLD 与 ABORT
+
+恢复 blocker 按中断状态变化，可能包括：
+
+- FCU、map pose、setpoint；
+- armed、OFFBOARD；
+- obstacle valid/fresh；
+- passage fresh/valid；
+- 当前目标可见；
+- CROSS committed 窗口；
+- recognition stream；
+- PAD 最新匹配。
+
+所有 blocker 清除并连续保持 `safe_hold_recovery_dwell=2.0 s` 才恢复。任一 blocker 重现，计时归零。
+
+超过 `safe_hold_abort_timeout=15.0 s` 则 ABORT。ABORT 仍尝试请求 land，不会自动恢复。
+
+## 14. QR、PAD、LAND
+
+### QR
+
+- 到 `(13,0,1.2)`；
+- recognition 流 valid/fresh；
+- 每批只能有一个 `qr:*`；
+- 相同类别连续三次且 stamp 不同；
+- 保存类别。
+
+### PAD
+
+- 依次到 `(15,2)`、`(15,0)`、`(15,-2)`；
+- 只接受 `pad:<QR类别>`；
+- 位置必须在三候选点之一 0.8 m 内；
+- 进入 LAND 前最新批次仍要有新鲜匹配。
+
+这解决二维码被模型误判成图片后直接降落的风险。
+
+### LAND
+
+调用 `/mavros/cmd/land`。高度 ≤ 0.15 m 并保持 1 s 后 DONE；20 s 未完成 ABORT。
+
+## 15. 最终结果
+
+### 代码与测试
+
+- 最终生产代码基线 `ef1e4fb`；
+- CI run `47491585056` 通过；
+- 当前工作区重新执行：61/61 状态机、6/6 启动契约；
+- VM 包级：mission_control 67/67（两最终修复叠加后）。
+
+### 整机
+
+| seed | QR | 时间 | 结果 |
+| ---: | --- | ---: | --- |
+| 42 | `doubao` | 69.60 s | DONE，30.85 s hint |
+| 7 | `qianwen` | 73.50 s | DONE |
+| 2026 | `pangu` | 75.45 s | DONE，32.00 s hint，#113 后两门错侧 0 |
+| 2 | `doubao` | 92.85 s | 原图诊断 PASS |
+
+最终候选 `b8afaae` 与 `ef1e4fb` 生产代码一致，差异只在文档。
+
+## 16. 必须区分的历史证据
+
+`cdda418` 历史记录：
+
+- 全工作区 258 tests；
+- 旧三 seed 时间；
+- 落点 `0.145/0.221/0.117 m`；
+- 柱体净空 `0.597/0.703/0.677 m`。
+
+这些能说明历史阶段完成过构建和多 seed 闭环，但不能自动说最终 `ef1e4fb` 再次得到同样数字。
+
+最终三 seed 的当前结论是“DONE、QR 类型和状态时序”；全量真值落点/碰撞重测没有在收尾阶段再次执行。
+
+## 17. 关键失败故事
+
+### 固定观测点错过随机门
+
+修复：布局 → 安全观测点；两高度三 lane 六点搜索。
+
+### 单帧 visible 就进入精确阶段
+
+修复：完整 XYZ + 3 个不同 stamp。
+
+### near-plane 可见性断流
+
+修复：稳定锁存后只完成一次有界穿越，视觉流仍须新鲜。
+
+### 越窗后在 SAFE_HOLD 死锁
+
+修复：撤下旧中心，恢复回 GATE_ALIGN 重新搜索。
+
+### 已稳定看到门但未到旧点
+
+修复：hint 到合法 lane，再完整到点和重新计数。
+
+### 门区振荡和漂移
+
+修复：2 s 恢复去抖 + 避障预测锚定/episode 闩锁 + #113 视觉错侧。
+
+## 18. 低风险现场演示
+
+```bash
+python3 src/mission_control/test/test_state_machine.py
+python3 src/mission_control/test/test_evaluation_contract.py
+```
+
+预期：
+
+```text
+Ran 61 tests ... OK
+Ran 6 tests ... OK
+```
+
+随后展示最终三 seed 表、seed 2 Release 和已知边界。默认不现场启动 Gazebo。
+
+代码演示路径：
+
+1. `States`；
+2. `update()`；
+3. `_update_passage_align()`；
+4. `_track_passage_visibility()`；
+5. `_update_passage_cross()`；
+6. `_retry_passage_alignment()`；
+7. `_update_safe_hold()`；
+8. `MissionNode.run()`；
+9. `test_production_publishers_and_forbidden_interfaces`。
+
+## 19. 评委会追问
+
+### 为什么状态机不用 ROS action 或 behavior tree？
+
+> 当前任务状态有限、接口固定，纯 Python 状态机已能表达完整等待/迁移/恢复，而且能在无 ROS 环境做确定性回归。核心价值在语义和证据，不在框架名称。
+
+### 为什么 map 布局不是作弊？
+
+> 布局只提供门面的任务几何，算安全观测位置；必须靠视觉连续可见才能锁存。Gazebo 真值和视觉中心都没有作为控制捷径。
+
+### 为什么 SAFE_HOLD 分成任务层和避障层？
+
+> 任务层负责决定状态和 blocker，避障层负责把状态变成连续 setpoint。任务层不能直接发控制，避障也不能修改任务。
+
+### 为什么 hint 不直接用视觉中心穿越？
+
+> 因为视觉可能在近门漂移或失锁，飞机也可能还没到安全高度和横向位置。hint 只选下一 lane，完整 XYZ 和三帧必须重做。
+
+### 为什么越窗不直接回原 CROSS？
+
+> 飞机在安全位置已经在旧穿越窗口外，回原状态永远过不了 blocker。撤下旧路径、回 ALIGN 重新观测才符合安全语义。
+
+### 为什么 seed 2026 修复后仍只跑三 seed？
+
+> 修复需要同时检查动态门、错侧和恢复，最终 42/7/2026 已覆盖三类关键现象。用户和团队决定停止昂贵扩展，因此不宣称 10 seed。
+
+## 20. 8–10 分钟结构
 
 | 时间 | 内容 |
 | --- | --- |
-| 0:00–0:40 | 任务目标和四人边界；先画数据流，强调唯一 setpoint 所有者 |
-| 0:40–2:20 | 状态序列、INIT/setpoint 预检、INIT 到 `CROSS_OBSTACLES` |
-| 2:20–4:20 | 两道门：观测点、完整 XYZ、连续 3 帧、越门确认、第二门交接 |
-| 4:20–5:40 | QR 三周期、PAD 搜索、候选区、LAND 前复核 |
-| 5:40–7:10 | 三个失败案例：启动解锁、门失锁、QR/PAD 误标；对应修复和测试 |
-| 7:10–8:20 | 三 seed 3/3 证据、落点/净空复核、双项未实现 |
-| 8:20–9:20 | 回放命令或历史日志，给评委一个可核验入口 |
-| 9:20–10:00 | 团队分工与学习体会，交接到下一模块 |
+| 0:00–0:40 | 任务和四人数据流 |
+| 0:40–1:40 | 两文件架构、唯一 setpoint 边界 |
+| 1:40–2:40 | INIT、悬停、柱区 |
+| 2:40–4:40 | 动态首门、hint、三 stamp、锁存、有界穿越 |
+| 4:40–5:50 | 越窗重对齐、SAFE_HOLD、恢复去抖 |
+| 5:50–6:50 | QR、PAD、LAND |
+| 6:50–7:50 | 61/6、最终三 seed、seed2 |
+| 7:50–8:40 | 失败案例和修复 |
+| 8:40–9:30 | 残余风险与证据等级 |
+| 9:30–10:00 | 总结 |
 
-## 11. 学习体会（基于代码事实，不虚构亲历）
+## 21. 必须记住
 
-可以这样表述，而不是编造“当时我在现场看到”：
-
-> 从这套实现里得到的核心认识是，集成不是把所有节点放进一个 launch，而是把每个节点的失败语义、时间基准和唯一写权限固定下来。状态机看似是流程代码，真正困难的是决定何时不能前进：视觉空结果、点云 `valid=false`、setpoint 反馈中断都必须有不同但可解释的降级路径。第二个体会是证据比结论重要，同一架次的 commit、seed、状态、原始输入和真值缺一不可。若只有“最终显示 DONE”，无法判断是感知、控制正确完成任务，还是测试真值或偶然布局掩盖了问题。
+1. 任务状态机发 goal/state，不发 setpoint。
+2. 所有迁移走 `_transition()`。
+3. 门必须完整 XYZ + 3 个不同图像 stamp。
+4. 锁存后只做一次有界穿越；越窗回 ALIGN。
+5. SAFE_HOLD 需要连续 2 s 无 blocker，15 s 不恢复 ABORT。
+6. 三 seed 是 3/3，不是 10/10。
+7. 258 项、旧落点和净空属于历史 `cdda418`。
+8. 门环双项未启用，近柱原始零回波未修复。

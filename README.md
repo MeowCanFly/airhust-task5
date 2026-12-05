@@ -2,24 +2,38 @@
 
 AirHust 2026 梯队任务第五关。四人小队协作完成无人机综合任务（穿门/穿环、二维码与图片识别、点云避障）。
 任务规则与评分标准见 [第五关任务书](docs/第五关任务书.pdf)，原始关卡说明见 [upstream-README](docs/upstream-README.md)。
-全部交付与答辩文档入口见 [docs/README.md](docs/README.md)。
+全部交付与答辩文档入口见 [docs/README.md](docs/README.md)。首次参加答辩的队员先读
+[零基础术语手册](docs/defense/glossary.md)，再按 [答辩总入口](docs/defense/README.md)
+选择自己的材料。
 
 ## 当前验收状态
 
-最终候选 `cdda418` 已在标准 Noetic VM 完成：
+最终生产代码基线为 `ef1e4fb`。最终整机候选 `b8afaae` 与该提交的生产代码一致；
+`ef1e4fb` 相对候选仅补充验收和视觉交接文档。
 
-- 全工作区 `catkin_make` 通过，`catkin_make run_tests` 为 **258 tests，0 errors/failures/skips**。
-- seed 42、7、2026 三轮均从 `INIT` 到 `DONE`；二维码依次为
-  `doubao`、`qianwen`、`pangu`。
-- 三轮对应图片落点误差约 **0.145、0.221、0.117 m**。
-- Gazebo 真值离线几何复核的柱体最小净空约 **0.597、0.703、0.677 m**，
-  门墙碰撞采样均为 **0**。
+- 该生产代码基线的 CI run `47491585056` 通过。
+- 在最终文档收尾时重新执行集成状态机 **61/61**、启动契约 **6/6**，均通过。
+- 最终候选的核心 seed 42、7、2026 均从 `INIT` 到 `DONE`，完成时间依次为
+  **69.60、73.50、75.45 s**；二维码依次为 `doubao`、`qianwen`、`pangu`。
+- 动态首门 hint 在 seed 42 的 30.85 s、seed 2026 的 32.00 s 实际触发。
+- seed 2 的原始相机架次为 **PASS**，92.85 s `DONE`；视觉发布链已单独审计。
+- seed 2026 修复第二门错侧后，默认 launch 原图复飞中两门目标错侧为 **0**。
 
-详细 LAYOUT、状态序列、证据目录和限制见
-[最终验收报告](docs/final-acceptance.md)、
-[提交评测就绪度](docs/evaluation-readiness.md) 与
+历史候选 `cdda418` 曾完成全工作区 **258 tests**，并记录过落点误差
+`0.145/0.221/0.117 m` 和柱体净空 `0.597/0.703/0.677 m`。这些数字继续作为历史证据，
+不能写成最终 `ef1e4fb` 的新测试数或新真值复测结果。
+
+当前验收边界：
+
+- 完成的是核心三 seed，**不是 10/10 seed**；最终阶段已停止扩展飞行。
+- “门 + 环”双项加分流程未启用，`RETURN_CORRIDOR` 会被明确拒绝。
+- 低空近柱时 Livox 可能没有原始回波；这不是点云算法能凭空恢复的输入。
+- #47/#80 的受控失锁、固定偏航和近柱联合专项仍作为残余风险保留。
+
+详细最终结论见 [最终验收报告](docs/final-acceptance.md)、
+[提交评测就绪度](docs/evaluation-readiness.md)、
+[集成答辩手册](src/mission_control/docs/defense-guide.md) 与
 [集成验证记录](src/mission_control/docs/validation.md)。
-“门 + 环”双项加分流程仍明确未启用，基础主线不依赖该项。
 
 ## 目录结构
 
