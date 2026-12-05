@@ -90,7 +90,7 @@
 - `kind` 使用 `PassageTarget.KIND_GATE` 或 `PassageTarget.KIND_RING`。
 - 门按 map x 从小到大编号为 `index=1`、`index=2`，方环固定为 `index=1`。同一数组中 `kind + index` 必须唯一。
 - `pose.position` 为通道中心的 map 估计位置。`pose.orientation` 的局部 `+x` 轴指向期望通过方向，主线为 map `+x`。
-- `visible=true` 表示当前周期有可靠观测。`visible=false` 时 pose 只能作为历史估计，状态机不得开始或重试观测搜索。若已在安全观测点取得连续可见，状态机可锁存该次中心，先移动到门前固定对齐点，再执行一次有界 `CROSS`；视觉数组本身仍须有效且未超时，横向/高度离开容差立即停止。
+- `visible=true` 表示当前周期有可靠观测。`visible=false` 时 pose 只能作为历史估计，不得用于精确对齐或穿越。尚未锁存时，只要视觉数组仍有效且未超时，状态机可以继续沿登记的任务书合法几何航点搜索；取得连续可见并完整 XYZ 到达安全观测点后才可锁存中心。已锁存时，状态机可先到门前固定对齐点，再执行一次有界 `CROSS`；视觉数组本身仍须有效且未超时，横向/高度离开容差立即停止并重新对齐。
 - 置信度范围为 0 到 1。目标切换时必须保持 kind 和 index 稳定，不得在相邻帧交换两道门的 ID。
 
 ## 4. 状态机契约
@@ -103,20 +103,21 @@
 | TAKEOFF | 解锁并上升到 z=1.2 m，到达后进入 HOVER_3S |
 | HOVER_3S | 在 1.2 m 稳定悬停 3 秒，然后进入 CROSS_OBSTACLES |
 | CROSS_OBSTACLES | 穿越柱区，越过 map `x=6.5` 后进入所选门或环流程 |
-| GATE_ALIGN | 对准当前 index 的门中心，两道门依次执行 |
+| GATE_ALIGN | 按动态安全观测点与两个高度、三条合法门道搜索当前门；完整 XYZ 到达且取得连续新鲜可见后锁存中心，两道门依次执行 |
 | GATE_CROSS | 对齐后锁存门外中心，低速沿门局部 `+x` 完成有界穿越；近平面短暂失锁不更新位姿，完成后进入下一道门或 QR_INSPECT |
 | RING_ALIGN | 对准方环中心，有效对准后进入 RING_CROSS |
 | RING_CROSS | 对齐后锁存环心，低速完成有界穿越；近平面短暂失锁不更新位姿，完成后进入 QR_INSPECT |
-| RETURN_CORRIDOR | 可选加分流程，经跳关通道返回并完成另一项，默认关闭 |
+| RETURN_CORRIDOR | 预留状态名；门+环双项返回流程未实现，配置禁止启用 |
 | QR_INSPECT | 在二维码上方等待同一 `qr:*` 标签连续 3 个有效周期，随后确定目标图片 |
 | PAD_SEARCH | 按三个图片候选点搜索 `pad:<二维码类别>`，找到后进入 PAD_APPROACH |
 | PAD_APPROACH | 对准匹配图片，最终降落前复核目标和识别时效 |
 | LAND | 在匹配图片上方调用降落流程，接地后进入 DONE |
-| DONE | 任务完成，保持安全状态并输出结果摘要 |
+| DONE | 任务完成终态，保持最后安全目标，不再推进 |
 | SAFE_HOLD | 可恢复异常时悬停，所需输入恢复后再回到被中断阶段 |
 | ABORT | 不可恢复异常，记录原因并执行仍可用的最安全终止流程 |
 
-门和环只选其一作为默认主线。`RETURN_CORRIDOR` 与第二项加分流程只有在主线多 seed 验收稳定后才能启用。
+门和环只选其一作为当前主线。`RETURN_CORRIDOR` 仅保留接口状态名，配置
+`return_corridor_enabled=true` 会被拒绝；不得把枚举存在写成双项加分已实现。
 
 ## 5. 时效与失败处理
 
@@ -126,7 +127,7 @@
 | --- | ---: | --- |
 | /mavros/local_position/pose | 0.5 s | 所有飞行阶段，失效后 SAFE_HOLD，持续失效则 ABORT |
 | /pointcloud/obstacles | 0.5 s | CROSS_OBSTACLES 中 SAFE_HOLD，valid=false 时立即触发 |
-| /vision/passage_targets | 0.6 s | GATE/RING 阶段 SAFE_HOLD，目标 visible=false 时禁止继续通过 |
+| /vision/passage_targets | 0.6 s | 流超时或无效时 SAFE_HOLD；`visible=false` 禁止精确对齐/穿越，但可继续固定安全几何搜索，稳定锁存后的行为见 3.3 |
 | /vision/recognitions | 0.6 s | QR/PAD 阶段停止依赖识别结果，按状态等待或 SAFE_HOLD |
 | /mission/state | 2.0 s | planning_avoidance 失去任务状态后保持当前位置 |
 
@@ -135,6 +136,12 @@
 识别数组为空属于正常感知结果，不等同于节点失联。QR_INSPECT 可以等待，PAD_SEARCH 可以继续搜索。进入 LAND 前必须存在时间未超期且类别匹配的图片识别结果。
 
 FCU 断连、map 定位重置、连续控制失败或无法恢复的感知异常进入 ABORT。任何自动恢复都不得使用过期的门环或图片位姿继续前进。
+
+`SAFE_HOLD` 的恢复条件按中断状态重新检查，并要求所有 blocker 连续清除
+`safe_hold_recovery_dwell` 后才可继续；bringup 默认 2.0 s。持续不可恢复超过
+`safe_hold_abort_timeout`（bringup 默认 15.0 s）进入 ABORT。越出 `CROSS`
+横向/高度窗口后必须丢弃旧穿越中心；若 passage 流仍新鲜有效，恢复可回到
+`ALIGN` 重新搜索，数组可以为空。该空数组特例不适用于普通 SAFE_HOLD。
 
 ## 6. 模块责任边界
 
@@ -163,16 +170,19 @@ INIT 必须确认 `/mavros/setpoint_raw/target_local` 已连续更新至少 1 �
 | --- | --- | --- | --- |
 | /usb_cam/image_raw | sensor_msgs/Image | 30 Hz | `down::camera_link`，640×480，已收到 CameraInfo |
 | /usb_cam/camera_info | sensor_msgs/CameraInfo | 30 Hz | `down::camera_link`，与图像配套 |
-| /livox/lidar | livox_ros_driver2/CustomMsg | 10 Hz | publisher 已注册，短时采样未收到消息，可用性待排查 |
+| /livox/lidar | livox_ros_driver2/CustomMsg | 10 Hz | `laser_livox`；仓库模型 `always_on` 修复后持续出帧已用于最终整机验证 |
 | /livox/imu | sensor_msgs/Imu | 200 Hz | `imu_base_link` |
 | /mavros/local_position/pose | geometry_msgs/PoseStamped | MAVROS 默认 | `map`，已收到消息 |
 | /mavros/state | mavros_msgs/State | MAVROS 默认 | FCU 连接、模式与解锁状态 |
 
 相机实测内参为 `fx = fy = 385.360084`、`cx = 320.5`、`cy = 240.5`，畸变参数为 `[0.01401476, 0.01596416, -0.00489736, 0.00298071, 0.25648364]`。相机相对 `base_link` 的模型安装位姿为 `(0, 0, -0.1, 0, 1.5708, 0)`，朝正下方。
 
-`/livox/lidar` 每个点包含 `offset_time、x、y、z、reflectivity、tag、line`，不是 `sensor_msgs/PointCloud2`。插件源码把点云 frame 设为 `laser_livox`，实际消息 frame 和 TF 可用性需在收到数据后复核。Livox 模型相对 `base_link` 位于 `(-0.025, 0, 0.13)`。
+`/livox/lidar` 每个点包含 `offset_time、x、y、z、reflectivity、tag、line`，不是 `sensor_msgs/PointCloud2`。插件源码把点云 frame 设为 `laser_livox`；点云节点必须按登记外参和 MAVROS 位姿转到 `map`。Livox 模型相对 `base_link` 位于 `(-0.025, 0, 0.13)`。
 
-图像与点云 topic 一律做成 launch arg 或 ROS 参数。点云排查完成前，不得假设 `/livox/lidar` 已有有效数据。
+图像与点云 topic 一律做成 launch arg 或 ROS 参数。常量出帧问题已经通过模型
+`<always_on>true</always_on>` 和 bringup 模型路径修复；但这不表示任意空间姿态下
+柱面都一定有回波。低空最近柱仍可能出现原始 Livox 零回波，点云不得伪造障碍，
+任务/避障必须按输入失效安全保持。
 
 ## 9. Mock 与迁移要求
 

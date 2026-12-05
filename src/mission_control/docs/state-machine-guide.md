@@ -1,5 +1,8 @@
 # 状态机阅读指南
 
+需要从 ROS 零基础开始学习、按真实函数准备答辩时，先读
+[defense-guide.md](defense-guide.md)。本文件只提供最短代码阅读路线。
+
 ## 先理解两个文件
 
 `scripts/mission_node.py` 是 ROS 翻译层：收 ROS 消息、调用 MAVROS 服务、发布 goal/state。
@@ -51,7 +54,7 @@ mission_node.py 发布变化后的 goal/state，并执行服务请求
 | TAKEOFF | 解锁，到达 `(0,0,1.2)` | HOVER_3S |
 | HOVER_3S | 在容差内累计悬停 3 秒 | CROSS_OBSTACLES |
 | CROSS_OBSTACLES | 障碍输入有效，先在 `x=0.5` 爬升到 2.0 m，再前进到 map `x=6.5` | GATE_ALIGN |
-| GATE_ALIGN | 搜索并取得当前门的连续安全观测；锁存中心后到门前对齐点 | GATE_CROSS |
+| GATE_ALIGN | 动态观测点/六点搜索；完整 XYZ 与 3 个不同 image stamp 后锁存；稳定途中 hint 仍须重新到点 | GATE_CROSS |
 | GATE_CROSS | 使用对齐时锁存的中心，沿 map `+x` 到穿越点；近平面失锁不更新位置 | 第二道 GATE_ALIGN 或 QR_INSPECT |
 | QR_INSPECT | 在二维码上方，同一 QR 标签连续三个不同图像周期 | PAD_SEARCH |
 | PAD_SEARCH | 依次搜索三个候选点，只接受候选区内的 `pad:<QR类别>` | PAD_APPROACH |
@@ -71,16 +74,20 @@ mission_node.py 发布变化后的 goal/state，并执行服务请求
 | ALIGN 当前门环尚未提交 | 允许固定几何航点搜索；视觉流无效或搜索耗尽则 SAFE_HOLD |
 | ALIGN 已提交门中心 | 不再要求持续可见；视觉流仍须有效，门前对齐到点后进入 CROSS |
 | CROSS 当前门环不可见 | 不更新锁存中心；视觉流仍新鲜时继续有界穿越 |
-| CROSS 横向/高度离窗 | 停止前进并进入 SAFE_HOLD |
+| CROSS 横向/高度离窗 | 丢弃旧穿越路径并进入 `SAFE_HOLD`；恢复后回 `GATE_ALIGN` 重搜索 |
 | QR/PAD 识别输入超时 | `_recognition_stream_usable()` 进入 SAFE_HOLD |
 | 空识别数组 | 属于有效输入；QR 重新计数，PAD_SEARCH 继续搜索 |
 | 同名图片出现在候选区外 | `_pad_item_in_candidate_area()` 拒绝该结果，不更新目标或触发降落 |
-| SAFE_HOLD 输入恢复 | `_recovery_blockers()` 全部通过后回到原状态 |
+| SAFE_HOLD 输入恢复 | `_recovery_blockers()` 全部连续清除 2 s 后回到原状态或重对齐 |
 | 持续不可恢复 | 超过 `safe_hold_abort_timeout` 后进入 ABORT |
 | FCU 断连、map 跳变、服务连续失败 | 进入 ABORT，并在仍可能时请求降落 |
 
 关键原则：SAFE_HOLD 的目标是当前位置，不是原来的穿越点。恢复时必须重新拿到
 当前有效输入，不能拿历史门环或图片位姿继续飞。
+
+越窗重对齐是专用路径：passage 流仍须新鲜 valid，但只要流正常，数组可以为空；
+状态机回到 `GATE_ALIGN` 重新执行观测点和六点搜索。普通 SAFE_HOLD 仍要求当前
+可见目标，不能把空数组恢复放宽到其他阶段。
 
 ## 三个最容易混淆的名字
 
