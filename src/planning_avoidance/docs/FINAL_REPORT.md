@@ -5,7 +5,16 @@
 >
 > 归档日期：2026-12-05
 >
-> 最终集成候选：`cdda418`（本模块在候选分支增加穿越航向固定和文档）
+> 文档状态：本文件是历史验收附录，保留既有测试和回放数据，不代表当前最终候选。
+>
+> 当前生产代码基线：`ef1e4fb`
+>
+> 当前整机候选：`b8afaae`
+>
+> 完整零基础讲解以
+> [`DEFENSE_AND_CODE_GUIDE.md`](DEFENSE_AND_CODE_GUIDE.md) 为准。
+>
+> `cdda418` 仅作为历史验收候选记录，不得引用于当前生产/评测结论。
 >
 > 集成评审/总协调线程：`01a242a4-9d6b-7560-9938-2e3056ef7112`
 > （标题“完成第五关并准备评测”）
@@ -123,7 +132,7 @@ roslaunch planning_avoidance avoidance.launch \
 - `test_layout_regression.py`：100 布局 × 5 航线 = 500/500
 - Linux/Noetic VM 精确构建 PR #96：`catkin_make` 成功
 - VM 规划包测试：137 tests，0 errors，0 failures
-- 最终候选 VM 全工作区（`cdda418`）：258 tests，0 errors，0 failures，0 skipped
+- 历史候选 VM 全工作区（`cdda418`，历史验收附录）：258 tests，0 errors，0 failures，0 skipped
 - Python 3.8 AST、launch/package XML、import 审计、`git diff --check`：通过
 
 集成侧独立审计补充（不等同于规划包测试或三 seed 验收）：
@@ -183,16 +192,16 @@ roslaunch planning_avoidance avoidance.launch \
 
 ### 6.3 当前三 seed 口径
 
-- 最终集成候选 `cdda418` 的完成度为 **3/3**。
+- 历史集成候选 `cdda418` 当时记录的完成度为 **3/3**；该结果不自动继承到当前候选 `b8afaae`。
 - seed 42/7/2026 均完成完整主线，且三轮均无柱体/门墙几何碰撞采样。
-- 规划入参、状态切换、setpoint 与 Gazebo 真值在同一最终候选下核对。
+- 规划入参、状态切换、setpoint 与 Gazebo 真值在同一历史候选下核对。
 - 单 seed 历史 PASS、当前单元/集成测试通过，都不能写成“三 seed 全部通过”。
 - 本模块 seed 42 的 pillar_6 近距硬制动仍缺一次含有真实近邻障碍输出的联合复飞。
 
 ## 7. 未解决风险
 
 1. seed 42 近邻 pillar_6 若持续不进入 `ObstacleArray`，规划层无法保护接口中不存在的障碍。
-2. 三 seed 已为 3/3；后续扩展测试重点是更多随机 seed 和门环双项。
+2. `cdda418` 历史记录为三 seed 3/3；当前候选 `b8afaae` 的结论必须依据其对应运行记录，不能自动继承。
 3. 0.35 s 记忆只适用于短时漏检，不能覆盖数秒级感知中断。
 4. 近距包络使用 `body_half_width` 径向圆近似，未建模机体航向相关的矩形对角。
 5. 观测点偏航扫描已完成节点测试，仍需 seed 7 整机复飞确认门角入画与状态恢复。
