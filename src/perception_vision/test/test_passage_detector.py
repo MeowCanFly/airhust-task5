@@ -171,6 +171,7 @@ class PassageDetectorTest(unittest.TestCase):
         self.assertEqual(detect(10.0, 3.5, 10.9).center[1], 3.5)
         self.assertEqual(detect(10.2, 3.5, 10.9).center[1], 3.5)
         self.assertIsNone(detect(10.4, 1.5, 12.4))
+        self.assertEqual(detect(0.0, 1.5, 10.9).center[1], 1.5)
 
     def test_center_gate_on_sitl_approach_with_live_pose(self):
         frame = cv2.imread(str(TEST_DIR / "data/passage_gate2_sitl.png"))
