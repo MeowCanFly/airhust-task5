@@ -237,6 +237,20 @@ class AvoidanceNode(object):
             self._observation_scan_limit_deg)
         self._observation_scan_rate = math.radians(
             self._observation_scan_rate_deg)
+        # SAFE_HOLD 预测锚定 + 锚点闩锁（#108）：抑制入场带速过冲与跨周期累积走锚。
+        # 锚点 = 当前位姿 + 速度×刹车时间（水平偏移钳位）；同 goal 重入恢复首个锚点。
+        self._hold_predict_time = float(rospy.get_param("~hold_predict_time", 0.3))
+        self._hold_predict_max = float(rospy.get_param("~hold_predict_max", 0.4))
+        self._hold_latch_radius = float(rospy.get_param("~hold_latch_radius", 1.0))
+        if self._hold_predict_time < 0.0:
+            rospy.logwarn("~hold_predict_time < 0，按 0 处理")
+            self._hold_predict_time = 0.0
+        if self._hold_predict_max < 0.0:
+            rospy.logwarn("~hold_predict_max < 0，按 0 处理")
+            self._hold_predict_max = 0.0
+        if self._hold_latch_radius < 0.0:
+            rospy.logwarn("~hold_latch_radius < 0，按 0 处理")
+            self._hold_latch_radius = 0.0
         # 输出统一 map(ENU)：MAVROS local_cb 对非 BODY 帧一律做 ENU→NED
         # （mavros 1.20.1 setpoint_raw.cpp L181-189），本节点不得预转换，
         # 否则双重转换导致横轴/高度错误（PR #36 评审结论，不提供 ned 选项）。
@@ -272,6 +286,14 @@ class AvoidanceNode(object):
         self._observation_scan_elapsed = 0.0
         self._scan_block_until_leave = False
         self._last_cmd_reached = False
+        # 速度估计（#108）：pose 差分低通，供 SAFE_HOLD 预测锚定。
+        self._vel = (0.0, 0.0, 0.0)
+        self._vel_pose = None
+        self._vel_stamp = None
+        # 锚点闩锁（#108）：跨 GATE_CROSS↔SAFE_HOLD 重入保留首个锚点，goal 变化清除。
+        self._hold_latch_anchor = None
+        self._hold_latch_yaw = 0.0
+        self._hold_latch_goal = None
 
         self._pub = rospy.Publisher(self._setpoint_topic, PositionTarget,
                                     queue_size=1)
@@ -303,8 +325,20 @@ class AvoidanceNode(object):
 
     def _on_pose(self, msg):
         pos = msg.pose.position
-        self._pose = (pos.x, pos.y, pos.z)
-        self._pose_stamp = _msg_stamp(msg)
+        new_pose = (pos.x, pos.y, pos.z)
+        stamp = _msg_stamp(msg)
+        # 速度估计（#108）：pose 差分 + 一阶低通，供 SAFE_HOLD 预测锚定。
+        if self._vel_pose is not None and self._vel_stamp is not None:
+            dt = (stamp - self._vel_stamp).to_sec()
+            if 0.005 < dt < 0.5:
+                alpha = 0.3
+                self._vel = tuple(
+                    alpha * (new_pose[i] - self._vel_pose[i]) / dt
+                    + (1.0 - alpha) * self._vel[i] for i in range(3))
+        self._vel_pose = new_pose
+        self._vel_stamp = stamp
+        self._pose = new_pose
+        self._pose_stamp = stamp
         q = msg.pose.orientation
         # 平面运动假设：RP 很小，直接取 yaw
         self._yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y),
@@ -339,6 +373,9 @@ class AvoidanceNode(object):
         self._ctrl.reset()
         self._hover_reason = None
         self._hover_anchor = None
+        # 新目标清除锚点闩锁（#108）：不同 passage 不得沿用旧锚点。
+        self._hold_latch_anchor = None
+        self._hold_latch_goal = None
         rospy.loginfo("收到新目标 (%.2f, %.2f, %.2f)", goal.x, goal.y, goal.z)
 
     def _on_state(self, msg):
@@ -613,8 +650,34 @@ class AvoidanceNode(object):
             rospy.loginfo("进入安全悬停：%s", reason)
             self._hover_reason = reason
         if entering or self._hover_anchor is None:
-            self._hover_anchor = pos
-            self._hover_anchor_yaw = self._yaw
+            if (self._mission_state == "SAFE_HOLD"
+                    and self._hold_predict_time > 0.0):
+                latch_near = (
+                    self._hold_latch_anchor is not None
+                    and self._hold_latch_goal == self._goal
+                    and math.hypot(pos[0] - self._hold_latch_anchor[0],
+                                   pos[1] - self._hold_latch_anchor[1])
+                    <= self._hold_latch_radius)
+                if latch_near:
+                    # 锚点闩锁（#108）：同 goal 重入恢复首个锚点，止住累积走锚。
+                    self._hover_anchor = self._hold_latch_anchor
+                    self._hover_anchor_yaw = self._hold_latch_yaw
+                else:
+                    # 预测锚定（#108）：锚点前移速度×刹车时间，抵消入场动量过冲。
+                    off = [self._vel[i] * self._hold_predict_time
+                           for i in range(3)]
+                    mag = math.hypot(off[0], off[1])
+                    if self._hold_predict_max > 0.0 and mag > self._hold_predict_max:
+                        scale = self._hold_predict_max / mag
+                        off = [off[0] * scale, off[1] * scale, off[2] * scale]
+                    self._hover_anchor = tuple(pos[i] + off[i] for i in range(3))
+                    self._hover_anchor_yaw = self._yaw
+                    self._hold_latch_anchor = self._hover_anchor
+                    self._hold_latch_yaw = self._hover_anchor_yaw
+                    self._hold_latch_goal = self._goal
+            else:
+                self._hover_anchor = pos
+                self._hover_anchor_yaw = self._yaw
         yaw = self._hover_anchor_yaw if yaw_override is None else yaw_override
         self._publish(self._hover_anchor, (0.0, 0.0, 0.0), yaw, now)
 

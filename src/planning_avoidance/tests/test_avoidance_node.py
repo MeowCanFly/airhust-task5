@@ -572,6 +572,82 @@ class TestIssue13YawAndHoverAnchor(unittest.TestCase):
         self.assertIsNone(node._hover_anchor)
 
 
+class TestPredictiveHoldAnchor(unittest.TestCase):
+    """#108：SAFE_HOLD 预测锚定（抵消入场动量过冲）+ 锚点闩锁（止累积走锚）。"""
+
+    def _moving_pose(self, x=5.0, y0=2.0, vy=1.0, steps=6):
+        # 以 vy 匀速 +y 喂位姿（每拍 0.05 s），建立速度估计；返回末帧 y。
+        feed_pose(x, y0, 1.2)
+        tick()
+        for i in range(1, steps):
+            feed_pose(x, y0 + vy * 0.05 * i, 1.2)
+            tick()
+        return y0 + vy * 0.05 * (steps - 1)
+
+    def test_predictive_anchor_shifts_with_velocity(self):
+        make_node({"~hold_predict_time": 0.3, "~hold_predict_max": 0.4})
+        feed_goal(7.0, 2.0, 1.2)
+        feed_obstacles()
+        ylast = self._moving_pose(vy=1.0)
+        feed_state("SAFE_HOLD")
+        tick()
+        sp = last_sp()
+        # 锚点沿速度方向（+y）前移，抵消入场动量过冲。
+        self.assertGreater(sp.position.y, ylast + 0.05)
+        self.assertAlmostEqual(sp.position.x, 5.0, places=6)
+        self.assertEqual((sp.velocity.x, sp.velocity.y), (0.0, 0.0))
+
+    def test_predictive_offset_clamped(self):
+        make_node({"~hold_predict_time": 0.3, "~hold_predict_max": 0.2})
+        feed_goal(7.0, 2.0, 1.2)
+        feed_obstacles()
+        ylast = self._moving_pose(vy=3.0)   # 高速 → 水平偏移钳到 0.2 m
+        feed_state("SAFE_HOLD")
+        tick()
+        self.assertLessEqual(last_sp().position.y - ylast, 0.2 + 1e-6)
+
+    def test_anchor_latch_reuses_first_on_reentry(self):
+        make_node({"~hold_predict_time": 0.3, "~hold_predict_max": 0.4,
+                   "~hold_latch_radius": 1.0})
+        feed_goal(7.0, 2.0, 1.2)
+        feed_obstacles()
+        self._moving_pose(vy=1.0)
+        feed_state("SAFE_HOLD")
+        tick()
+        first = (last_sp().position.x, last_sp().position.y)
+        # 离开保持→重入（同 goal），位姿已漂；闩锁恢复首个锚点而非当前位姿。
+        feed_state("GATE_CROSS")
+        feed_pose(5.0, 2.4, 1.2)
+        tick()
+        feed_state("SAFE_HOLD")
+        feed_pose(5.0, 2.5, 1.2)
+        tick()
+        sp = last_sp()
+        self.assertAlmostEqual(sp.position.x, first[0], places=6)
+        self.assertAlmostEqual(sp.position.y, first[1], places=6)
+
+    def test_latch_cleared_on_new_goal(self):
+        node = make_node({"~hold_predict_time": 0.3})
+        feed_goal(7.0, 2.0, 1.2)
+        feed_obstacles()
+        self._moving_pose(vy=1.0)
+        feed_state("SAFE_HOLD")
+        tick()
+        self.assertIsNotNone(node._hold_latch_anchor)
+        feed_goal(9.0, 2.0, 1.2)   # 新目标清除闩锁
+        self.assertIsNone(node._hold_latch_anchor)
+        self.assertIsNone(node._hold_latch_goal)
+
+    def test_non_safe_hold_uses_current_pose(self):
+        make_node({"~hold_predict_time": 0.3})
+        feed_goal(7.0, 2.0, 1.2)
+        feed_obstacles()
+        ylast = self._moving_pose(vy=1.0)
+        feed_state("ABORT")   # 非 SAFE_HOLD 仍锚当前位姿，不前移
+        tick()
+        self.assertAlmostEqual(last_sp().position.y, ylast, places=6)
+
+
 class TestObservationYawScan(unittest.TestCase):
     """#13/#47：只在门/环观测点悬停时做有界偏航搜索。"""
 
