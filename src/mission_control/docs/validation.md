@@ -377,3 +377,28 @@ src/mission_control/test/test_state_machine.py` 共 55/55 通过（新增 4 项�
 评测契约 6/6、Python 3.8 AST、py_compile、launch XML、`git diff --check` 通过。
 **未执行** `catkin_make`、ROS mock 与 seed 42/7/2026 整机复飞（本地无 ROS/Gazebo），
 以 CI 与 VM 实飞为准。
+
+### 2026-12-05 补充：SAFE_HOLD 恢复去抖（防视觉时断时续振荡）
+
+针对 #11 避障侧 seed 2026 门 2 失锁诊断（2026-12-05 03:36）的集成侧待办：
+门 2 段 GATE_CROSS↔SAFE_HOLD 振荡 4 个循环，每次重入 SAFE_HOLD 都以当前已漂位姿
+重新锚定，跨周期锚点累计走锚（setpoint 相对门 2 穿越起点真值 x+0.57/y+0.37 m），
+且入场动量过冲重复叠加。根因恢复条件是单帧级的：`_recovery_blockers` 在任一
+update 周期全部清零就立刻切回原状态，一帧有效视觉即退出 hold。
+
+改动：新增 `safe_hold_recovery_dwell`（代码默认 0.0 = 旧行为；bringup.launch
+默认 2.0 s）。SAFE_HOLD 中所有恢复输入（FCU/位姿/setpoint/视觉流等
+`_recovery_blockers` 全集）须连续保持清晰达到该时长才允许恢复或确认越门；
+期间任一 blocker 重现即重置计时。恢复窗语义不变：去抖消耗在
+`safe_hold_abort_timeout`（15 s）窗口内，持续失锁仍按原超时 ABORT，止损能力
+不受影响；越门确认路径同样受去抖约束（至多延迟 dwell，锚定悬停无风险）。
+
+输入 = mock 单测数据，seed 不适用。本地 `python3
+src/mission_control/test/test_state_machine.py` 共 59/59 通过（新增 4 项：
+2.0 s 去抖内不恢复且失锁重置计时、0.0 s 保留单帧恢复旧行为、越门确认受去抖
+约束、dwell 校验允许 0 拒绝负值）；评测契约 6/6、test_spawn_seed 4/4、
+py_compile、launch XML、`git diff --check` 通过。
+**未执行** `catkin_make`、ROS mock 与 seed 42/7/2026 整机复飞（本地无
+ROS/Gazebo），以 CI 与 VM 实飞为准。注意：去抖改变门 2 失锁场景的恢复时序，
+三 seed 复跑前应先在 VM 验证 seed 2026 的振荡是否被抑制（预期振荡循环数
+显著减少；若视觉持续不可用仍应 15 s ABORT）。

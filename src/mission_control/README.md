@@ -121,6 +121,7 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
 | `land_ground_z` / `land_stable_duration` (0.15 m / 1.0 s) | 用 map 相对高度和持续时间确认接地 |
 | `land_timeout` (20.0 s) | 防止降落流程无限停留 |
 | `safe_hold_abort_timeout` (默认 5.0 s；bringup 15.0 s) | 持续不可恢复输入最终进入 ABORT；bringup 给门区短暂失锁恢复留出窗口 |
+| `safe_hold_recovery_dwell` (默认 0.0 s；bringup 2.0 s) | SAFE_HOLD 恢复去抖：所有恢复输入须连续保持清晰达到该时长才允许切回原状态，期间任一输入重新失锁即重置计时；抑制视觉时断时续下的 GATE_CROSS↔SAFE_HOLD 振荡（seed 2026 #11）——每次重入都会以当前漂移位姿重新锚定，振荡循环在累积走锚。0.0 保留旧行为（单帧恢复） |
 | `max_position_jump` / `max_position_speed` (1.0 m / 5.0 m/s) | 检测 map 重置；容许距离取固定阈值与速度约束的较大值 |
 | `passage_mode` (`gate`) | `gate` 或 `ring`；默认穿门 |
 | `return_corridor_enabled` (`false`) | 第一版禁用，设为 true 会拒绝启动 |
