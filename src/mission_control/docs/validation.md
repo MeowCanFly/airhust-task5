@@ -453,8 +453,7 @@ seed 2 在最终 main 复跑时未到 map jump：首门六点搜索在 82.05 s �
 
 输入 = mock 单测数据，seed 不适用。`test_state_machine.py` 61/61 通过（新增稳定
 途中可见提示后重定向、计数清零、完整 XYZ 到点和重新锁存用例）；评测契约 6/6、
-Python 3.8 AST、py_compile、`git diff --check` 通过。VM 构建、seed 2 复飞与 CI
-待执行。
+Python 3.8 AST、py_compile、`git diff --check` 通过。
 
 ### 2026-12-05 补充：越窗保持后允许空 passage 流回到搜索
 
@@ -469,5 +468,12 @@ blocker 仍要求“新鲜可见目标”，因此 15 s 后 ABORT。该次失败
 该差异由一次性 `realign_after_cross` 标记承载，离开 SAFE_HOLD 时清除，故不会放宽
 其他阶段的安全语义。
 
-输入 = mock 单测数据，seed 不适用。状态机 60/60、评测契约 6/6、Python 3.8 AST、
-py_compile、`git diff --check` 通过。VM 构建与 seed 2/6 整机复飞待执行。
+输入 = mock 单测数据，seed 不适用。两项修复叠加后状态机 61/61、评测契约 6/6、
+Python 3.8 AST、py_compile、`git diff --check` 通过。
+
+VM 联合修复已完成 `catkin_make`，`mission_control` 67/67 测试通过。seed 2
+原始相机整机复飞为 **PASS**：动态 gate/1=(8.592, 2.500)，57.80 s 进入
+GATE_CROSS，73.75 s 进入 QR_INSPECT，92.85 s DONE，无 SAFE_HOLD/ABORT。
+录包 91.5 MB，SHA-256
+`f490edf57d092fa464c1b039045afab7d7852f5619e670308f76a21656b3c5bf`。
+仍需最终 CI 与 seed 42/7/2026 回归。
