@@ -114,6 +114,7 @@ class PassageDetector:
         self.gate_approach_observations = (deque(maxlen=3), deque(maxlen=3))
         self.last_image_stamp = None
         self.side_gate_corrections = [None, None]
+        self.gate_lane_locks = [None, None]
         self.gate1_approach_observation = None
         self.gate2_recovery_observation = None
         self.gate2_approach_observation = None
@@ -164,6 +165,7 @@ class PassageDetector:
                 for history in self.gate_approach_observations:
                     history.clear()
                 self.side_gate_corrections[:] = [None, None]
+                self.gate_lane_locks[:] = [None, None]
                 self.gate1_approach_observation = None
                 self.gate2_recovery_observation = None
                 self.gate2_approach_observation = None
@@ -259,8 +261,20 @@ class PassageDetector:
             if scores[best] >= GATE_SCORE_MIN and margin >= GATE_MARGIN_MIN:
                 center = centers_map[best]
                 side_opening = center[1] != self.offset[1] - 1.5
-                if index != 1 or not side_opening or not self._gate_gap_has_wall(center, gate_distances):
+                if not side_opening or not self._gate_gap_has_wall(center, gate_distances):
                     gate = PassageDetection("gate", index, tuple(center), float(scores[best]))
+                if gate is not None and image_stamp is not None:
+                    # A map gate cannot change lanes. Once two recent images
+                    # agree, keep the established lane through departure and
+                    # later states to reject unrelated floor edges.
+                    reference = self._gate_approach_reference(
+                        index, image_stamp, max_age=12.0
+                    )
+                    if reference is not None:
+                        self.gate_lane_locks[index - 1] = reference[1]
+                    locked_lane = self.gate_lane_locks[index - 1]
+                    if locked_lane is not None and gate.center[1] != locked_lane:
+                        gate = None
             if retry and not confirmed_by_track:
                 gate = self._confirm_gate2_approach(image_stamp, previous_stamp, gate)
             if image_stamp is not None:

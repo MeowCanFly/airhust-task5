@@ -97,6 +97,82 @@ class PassageDetectorTest(unittest.TestCase):
                 self.assertEqual(any(g.kind == "gate" and g.index == 1 for g in targets), visible)
                 self.assertEqual(len(detector.gate_approach_observations[0]), int(visible))
 
+    def test_second_side_gate_rejects_solid_wall_across_proposed_opening(self):
+        matrix = np.array([[385.36, 0, 320.5], [0, 385.36, 240.5], [0, 0, 1]])
+        rpy = [0.0, np.pi / 2, 0.0]
+        rotation = rpy_to_matrix(rpy) @ OPTICAL_TO_CAMERA
+        position = np.array([10.90, 3.5, 2.2])
+        # The wall occupies the low-y side. Its visible edge crosses the
+        # would-be y=1.5 opening but leaves y=3.5 clear.
+        points = np.array([[11.60, 1.0, 0.0], [11.60, 3.0, 0.0]])
+        rays = (points - position) @ rotation @ matrix.T
+        pixels = np.rint(rays[:, :2] / rays[:, 2:3]).astype(int)
+        image = np.full((480, 640, 3), 120, dtype=np.uint8)
+        cv2.line(image, tuple(pixels[0]), tuple(pixels[1]), (230, 230, 230), 2)
+
+        for lane, expected in ((1.5, False), (3.5, True)):
+            with self.subTest(lane=lane):
+                detector = PassageDetector()
+
+                def score(centers, *_, **_options):
+                    return 0.80 * (
+                        np.isclose(centers[:, 0], 11.48)
+                        & np.isclose(centers[:, 1], lane)
+                    )
+
+                with patch.object(detector, "gate_scores", side_effect=score):
+                    targets = detector.detect(
+                        image,
+                        matrix,
+                        position,
+                        [0, 0, 0, 1],
+                        [0, 0, 0],
+                        rpy,
+                        image_stamp=10.0,
+                    )
+                self.assertEqual(
+                    any(g.kind == "gate" and g.index == 2 for g in targets),
+                    expected,
+                )
+                self.assertEqual(
+                    len(detector.gate_approach_observations[1]),
+                    int(expected),
+                )
+
+    def test_second_gate_cannot_switch_side_after_approach_history(self):
+        detector = PassageDetector()
+        frame = np.zeros((32, 32, 3), dtype=np.uint8)
+        intrinsics = [385, 0, 16, 0, 385, 16, 0, 0, 1]
+
+        def detect(stamp, lane, x):
+            def score(centers, *_, **_options):
+                return 0.80 * (
+                    (len(centers) == len(detector.gate_centers[1]))
+                    & np.isclose(centers[:, 0], 11.48)
+                    & np.isclose(centers[:, 1], lane)
+                )
+
+            with patch.object(detector, "gate_scores", side_effect=score):
+                targets = detector.detect(
+                    frame,
+                    intrinsics,
+                    [x, 3.5, 2.0],
+                    [0, 0, 0, 1],
+                    [0, 0, -0.1],
+                    [0, np.pi / 2, 0],
+                    image_stamp=stamp,
+                )
+            return next(
+                (target for target in targets
+                 if target.kind == "gate" and target.index == 2),
+                None,
+            )
+
+        self.assertEqual(detect(10.0, 3.5, 10.9).center[1], 3.5)
+        self.assertEqual(detect(10.2, 3.5, 10.9).center[1], 3.5)
+        self.assertIsNone(detect(10.4, 1.5, 12.4))
+        self.assertEqual(detect(0.0, 1.5, 10.9).center[1], 1.5)
+
     def test_center_gate_on_sitl_approach_with_live_pose(self):
         frame = cv2.imread(str(TEST_DIR / "data/passage_gate2_sitl.png"))
         detections = PassageDetector().detect(
