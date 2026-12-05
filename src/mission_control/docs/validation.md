@@ -330,3 +330,50 @@ seed=42 pillars=[(-4.3596,-2.8394),(-8.4112,-3.5138),(-7.2215,-2.8848),(-3.8042,
 seed=7 pillars=[(-7.0501,-1.3087),(-4.3712,-1.7868),(-4.0104,-3.6103),(-8.4127,-4.9867),(-6.0735,-3.4496),(-5.1996,-4.8885),(-6.9281,-4.9296),(-7.1617,-3.3002)] doors=[(-0.052134639390936766,1),(2.0,0)] ring=(-0.82,-4.44) qr=qianwen pads={'qianwen':-2.0,'doubao':-4.0,'pangu':-6.0}
 seed=2026 pillars=[(-3.9895,-2.7579),(-4.6461,-4.9216),(-8.2633,-1.7733),(-7.3467,-3.6621),(-5.7303,-1.2005),(-5.7742,-5.012),(-5.2858,-2.8421),(-6.4505,-3.1978)] doors=[(-0.6805155016294439,2),(2.0,0)] ring=(1.21,-3.87) qr=pangu pads={'doubao':-2.0,'qianwen':-4.0,'pangu':-6.0}
 ```
+
+## 2026-12-05 首门观测点按布局动态计算（方案 A，#11 03:46 结论）
+
+依据视觉组 seed 7（首门 0/27 检出，观测点距门面 1.40 m）与 seed 42（门在 y=1.5，
+固定观测 y=2.5 横向错开 1 m）的取证，首门观测点改为按布局动态计算：
+`mission_spawner` 生成门布局后原子发布 `/mission_layout/gate1`（map 系，
+world→map 转换在 `airhust_complete_mission` 内完成；其后补充 run ID 版本绑定），
+`mission_control` 新增 `gate1_observe_offset_x=0.56`，读到布局参数后观测点取
+`(gate1_x - 0.56, gate1_y, 1.60)`，读不到时回落固定值 `(8.05, 2.50, 1.60)`。
+布局模式下门道搜索
+从实际门道出发，仍只访问任务书三条合法门道（1.50/2.50/3.50 m）；不读取 Gazebo
+真值，不改视觉接口，0.5 s 时效检查与 3 帧新鲜可见确认保留。
+
+输入 = mock 单测数据，seed 不适用。本地 `python3
+src/mission_control/test/test_state_machine.py` 共 51/51 通过（新增 4 项：布局覆写
+观测点、合法门道搜索顺序、经 update 端到端下发生效、无效布局输入回落并保持门 2
+不变）；`python3 src/airhust_complete_mission/test/test_spawn_seed.py` 2/2 通过；
+py_compile、launch XML、`git diff --check` 通过。转换公式与 validation.md 记录的
+三 seed LAYOUT 逐项核对一致（seed 42 → (8.6113, 1.50)、seed 7 → (9.4479, 2.50)、
+seed 2026 → (8.8195, 1.50)）。
+
+**未执行** `catkin_make`、ROS mock 与 seed 42/7/2026 整机复飞（本地无 ROS/Gazebo），
+以 CI 与 VM 实飞为准。布局模式下 seed 42 观测点由 (8.05, 2.50) 变为约 (8.05, 1.50)，
+已验证的 DONE 轨迹将改变，必须重跑三 seed 回归后才能更新本表。
+
+### 2026-12-05 补充：按 #11 视觉侧复核条件修正（原子参数 + 计数清空）
+
+针对 #11 视觉侧复核（2026-12-05 01:35）的条件 2/4/5 修正上一节实现：
+
+- **原子参数**：`mission_spawner` 改为一次性写入 `/mission_layout/gate1`（单参数 dict
+  `{"frame_id":"map","x":…,"y":…,"run_id":…}`），消除分写两参数的"新 x + 旧 y"
+  读取窗口；启动时先删除上一轮参数，dict 用本轮 roslaunch `/run_id` 绑定版本；
+  旧 run ID 或 `/run_id` 暂不可用时继续轮询，当前轮 payload 非法时才锁定完整 fallback；
+  `mission_control` 读单参数并用纯函数 `layout_gate1_from_param` 校验
+  （frame=`map`、有限、x∈[5,15]、y 为 1.5/2.5/3.5 门道 ±0.1），非法整体拒绝并记
+  warn 日志，回落完整固定观测点，不与默认值混用。采纳后不再重读，无飞行中热更新。
+- **可见周期计数清空**：`set_layout_gate1` 采纳布局时、以及六个搜索航点间切换时，
+  显式清空 `passage_visible_key/count/stamp`，旧观测点的可见帧不得拼接进新点确认。
+
+输入 = mock 单测数据，seed 不适用。本地 `python3
+src/mission_control/test/test_state_machine.py` 共 55/55 通过（新增 4 项：原子参数
+校验含负例、旧 run 先到后本轮合法值仍可采纳、采纳布局清空计数/搜索索引且非法输入不清、
+搜索航点切换清空计数）；
+`test_spawn_seed.py` 4/4 通过（单参数原子 payload、run ID 绑定和启动清除旧值）；
+评测契约 6/6、Python 3.8 AST、py_compile、launch XML、`git diff --check` 通过。
+**未执行** `catkin_make`、ROS mock 与 seed 42/7/2026 整机复飞（本地无 ROS/Gazebo），
+以 CI 与 VM 实飞为准。

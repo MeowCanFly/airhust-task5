@@ -538,6 +538,220 @@ class StateMachineTest(unittest.TestCase):
         self.assertEqual(machine.state, States.GATE_ALIGN)
         self.assertEqual(machine.goal, Goal(8.05, 2.5, 1.6))
 
+    def test_gate1_layout_overrides_observation_point(self):
+        machine = MissionStateMachine(MissionConfig())
+        machine.current_passage_index = 1
+        # Invalid layout input must be rejected and keep the fixed fallback.
+        self.assertFalse(machine.set_layout_gate1(None, 1.5))
+        self.assertFalse(machine.set_layout_gate1(float("nan"), 1.5))
+        self.assertFalse(machine.set_layout_gate1(9.4479, None))
+        self.assertIsNone(machine.layout_gate1)
+        self.assertEqual(machine._gate_observation_goal(), Goal(8.05, 2.5, 1.6))
+        # seed 7 gate plane (map) at x=9.4479 keeps the validated 0.56 m gap.
+        self.assertTrue(machine.set_layout_gate1(9.4479, 2.5))
+        goal = machine._gate_observation_goal()
+        self.assertAlmostEqual(goal.x, 8.8879, places=6)
+        self.assertEqual(goal.y, 2.5)
+        self.assertEqual(goal.z, 1.6)
+
+    def test_gate1_layout_search_visits_legal_lanes(self):
+        machine = MissionStateMachine(MissionConfig())
+        machine.current_passage_index = 1
+        # seed 42 right-open lane (map y=1.5): first search point is the
+        # actual lane, then the remaining two legal lanes at 1 m spacing.
+        base_x = 8.6113 - 0.56
+        self.assertTrue(machine.set_layout_gate1(8.6113, 1.5))
+        expected = (
+            (0, Goal(base_x, 1.5, 1.6)),
+            (1, Goal(base_x, 2.5, 1.6)),
+            (2, Goal(base_x, 3.5, 1.6)),
+        )
+        for index, goal in expected:
+            machine.gate_search_index = index
+            self.assertEqual(machine._gate_observation_goal(), goal)
+
+    def test_gate1_layout_flows_into_update_goal(self):
+        machine = focused_machine(
+            States.GATE_ALIGN, initial_pose=(6.5, 0.0, 1.2)
+        )
+        machine.set_layout_gate1(9.4479, 2.5)
+        common_inputs(machine, 10.1, pose=(6.5, 0.0, 1.2))
+        machine.add_passage_targets(PassageBatch(
+            stamp=10.1, received=10.1, frame_id="map", targets=[]
+        ))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        goal = machine.goal
+        self.assertAlmostEqual(goal.x, 8.8879, places=6)
+        self.assertEqual(goal.y, 2.5)
+        self.assertEqual(goal.z, 1.6)
+
+    def test_gate2_observation_unaffected_by_layout(self):
+        machine = MissionStateMachine(MissionConfig())
+        machine.current_passage_index = 2
+        self.assertTrue(machine.set_layout_gate1(9.4479, 2.5))
+        self.assertEqual(
+            machine._gate_observation_goal(), Goal(10.48, 2.5, 2.28)
+        )
+
+    def test_layout_gate1_from_param_validates_atomic_value(self):
+        # A complete valid layout dict maps to an (x, y) tuple.
+        self.assertEqual(
+            MissionStateMachine.layout_gate1_from_param(
+                {
+                    "frame_id": "map",
+                    "x": 8.6113,
+                    "y": 1.5,
+                    "run_id": "run-a",
+                },
+                expected_run_id="run-a",
+            ),
+            (8.6113, 1.5),
+        )
+        # Anything incomplete, mistyped, wrong-framed, non-finite, out of
+        # bounds or off the legal lanes must be rejected as a whole.
+        bad_values = (
+            None,
+            "8.6113",
+            [8.6113, 1.5],
+            {"x": 8.6113, "y": 1.5},
+            {"frame_id": "world", "x": 8.6113, "y": 1.5},
+            {"frame_id": "map", "y": 1.5},
+            {"frame_id": "map", "x": 8.6113},
+            {"frame_id": "map", "x": float("nan"), "y": 1.5},
+            {"frame_id": "map", "x": 8.6113, "y": float("inf")},
+            {"frame_id": "map", "x": 4.0, "y": 1.5},
+            {"frame_id": "map", "x": 16.0, "y": 1.5},
+            {"frame_id": "map", "x": 8.6113, "y": 2.0},
+            {
+                "frame_id": "map",
+                "x": 8.6113,
+                "y": 1.5,
+                "run_id": "previous-launch",
+            },
+        )
+        for value in bad_values:
+            self.assertIsNone(
+                MissionStateMachine.layout_gate1_from_param(
+                    value, expected_run_id="run-a"
+                ),
+                msg="should reject %r" % (value,),
+            )
+        valid = {
+            "frame_id": "map",
+            "x": 8.6113,
+            "y": 1.5,
+            "run_id": "run-a",
+        }
+        self.assertIsNone(
+            MissionStateMachine.layout_gate1_from_param(
+                valid, expected_run_id=""
+            )
+        )
+        # A stale payload is rejected first, but the exact next-run payload
+        # is still accepted. The ROS adapter keeps polling on the stale case.
+        self.assertIsNone(
+            MissionStateMachine.layout_gate1_from_param(
+                dict(valid, run_id="previous-launch"),
+                expected_run_id="run-a",
+            )
+        )
+        self.assertEqual(
+            MissionStateMachine.layout_gate1_from_param(
+                valid, expected_run_id="run-a"
+            ),
+            (8.6113, 1.5),
+        )
+
+    def test_set_layout_gate1_resets_visibility_counters(self):
+        machine = MissionStateMachine(MissionConfig())
+        # Simulate visible cycles counted at the fixed observation point.
+        machine.passage_visible_key = (1, 8.05, 2.5)
+        machine.passage_visible_count = 2
+        machine.passage_visible_stamp = 12.34
+        machine.gate_search_index = 4
+        machine.gate_observation_since = 11.0
+        # Adopting a layout moves the observation point: the old cycles
+        # belong to different geometry and must not be stitched into the
+        # new point's confirmation (#11 vision review, condition 5).
+        self.assertTrue(machine.set_layout_gate1(9.4479, 2.5))
+        self.assertIsNone(machine.passage_visible_key)
+        self.assertEqual(machine.passage_visible_count, 0)
+        self.assertIsNone(machine.passage_visible_stamp)
+        self.assertEqual(machine.gate_search_index, 0)
+        self.assertIsNone(machine.gate_observation_since)
+        # Invalid layout must not touch the counters.
+        machine.passage_visible_key = (1, 8.05, 2.5)
+        machine.passage_visible_count = 2
+        machine.passage_visible_stamp = 12.34
+        self.assertFalse(machine.set_layout_gate1(float("nan"), 2.5))
+        self.assertEqual(machine.passage_visible_count, 2)
+
+    def test_layout_gate1_stale_run_waits_then_accepts_current(self):
+        stale = {
+            "frame_id": "map",
+            "x": 8.0,
+            "y": 3.5,
+            "run_id": "previous-launch",
+        }
+        current = {
+            "frame_id": "map",
+            "x": 9.4479,
+            "y": 2.5,
+            "run_id": "current-launch",
+        }
+        self.assertEqual(
+            MissionStateMachine.layout_gate1_status(
+                stale, "current-launch"
+            ),
+            ("wait", None),
+        )
+        self.assertEqual(
+            MissionStateMachine.layout_gate1_status(
+                current, ""
+            ),
+            ("wait", None),
+        )
+        self.assertEqual(
+            MissionStateMachine.layout_gate1_status(
+                dict(current, frame_id="world"),
+                "current-launch",
+            ),
+            ("invalid", None),
+        )
+        self.assertEqual(
+            MissionStateMachine.layout_gate1_status(
+                current, "current-launch"
+            ),
+            ("ready", (9.4479, 2.5)),
+        )
+
+    def test_gate1_search_point_advance_resets_visibility_counters(self):
+        machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 1.6))
+        common_inputs(machine, 10.1, pose=(8.05, 2.5, 1.6))
+        machine.add_passage_targets(PassageBatch(
+            stamp=10.1, received=10.1, frame_id="map", targets=[]
+        ))
+        update(machine, 10.1)
+        # Two visible cycles counted at search point 1.
+        for stamp in (10.2, 10.3):
+            common_inputs(machine, stamp, pose=(8.05, 2.5, 1.6))
+            machine.add_passage_targets(passage(stamp, index=1, visible=True))
+            update(machine, stamp)
+        self.assertEqual(machine.passage_visible_count, 2)
+        # Timeout at point 1 advances to point 2; the counted cycles must
+        # not survive the switch (#11 vision review, condition 5).
+        now = 10.1 + machine.config.gate_observation_search_timeout + 0.1
+        common_inputs(machine, now, pose=(8.05, 2.5, 1.6))
+        machine.add_passage_targets(PassageBatch(
+            stamp=now, received=now, frame_id="map", targets=[]
+        ))
+        update(machine, now)
+        self.assertEqual(machine.gate_search_index, 1)
+        self.assertEqual(machine.passage_visible_count, 0)
+        self.assertIsNone(machine.passage_visible_key)
+        self.assertIsNone(machine.passage_visible_stamp)
+
     def test_gate1_observation_waits_for_stable_target_at_hold_point(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 1.6))
         common_inputs(machine, 10.1, pose=(8.05, 2.5, 1.6))
