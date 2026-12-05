@@ -27,6 +27,7 @@
     <arg name="obstacle_climb_x" default="0.5"/>
     <arg name="obstacle_cross_height" default="2.0"/>
     <arg name="safe_hold_abort_timeout" default="15.0"/>
+    <arg name="safe_hold_recovery_dwell" default="2.0"/>
     <arg name="avoidance_low_v_max" default="0.20"/>
     <arg name="pad_match_tolerance" default="0.8"/>
 
@@ -67,6 +68,7 @@
         <param name="obstacle_climb_x" value="$(arg obstacle_climb_x)"/>
         <param name="obstacle_cross_height" value="$(arg obstacle_cross_height)"/>
         <param name="safe_hold_abort_timeout" value="$(arg safe_hold_abort_timeout)"/>
+        <param name="safe_hold_recovery_dwell" value="$(arg safe_hold_recovery_dwell)"/>
         <param name="pad_match_tolerance" value="$(arg pad_match_tolerance)"/>
     </node>
 </launch>
