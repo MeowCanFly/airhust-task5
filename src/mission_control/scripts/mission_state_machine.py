@@ -305,10 +305,19 @@ class MissionStateMachine(object):
         self.gate2_alignment_locked = False
         self.gate_observation_since = None
         self.gate_search_index = 0
+        # After a stable in-flight sighting, retarget the current observation
+        # x/z to the corresponding task-book lane. Full-XYZ arrival remains
+        # mandatory before precise alignment or crossing.
+        self.gate_search_lane_hint = None
         # First-gate plane position in map coordinates, published by the map
         # package via /mission_layout/* (None keeps the fixed fallback).
         self.layout_gate1 = None  # type: Optional[tuple]
         self.gate_cross_center = None  # type: Optional[Goal]
+        # Set when SAFE_HOLD was entered because an active crossing left its
+        # lateral/height window. A fresh, valid but empty passage stream may
+        # resume the normal alignment search even if the gate is not visible
+        # from the hold position.
+        self.realign_after_cross = False
 
         # Recovery and MAVROS service bookkeeping.
         self.resume_state = None
@@ -607,6 +616,11 @@ class MissionStateMachine(object):
             return
         observation_pending = self._gate_observation_pending()
         observation_goal = self._gate_observation_goal()
+        visible_cycles = (
+            self.config.gate1_visible_cycles
+            if self.current_passage_index == 1
+            else self.config.gate2_visible_cycles
+        )
         observation_search = (
             observation_goal is not None
             and not self._gate_observation_locked()
@@ -635,6 +649,7 @@ class MissionStateMachine(object):
                         <= self.config.gate_observation_search_timeout):
                     return
                 if self.gate_search_index + 1 < 6:
+                    self.gate_search_lane_hint = None
                     self.gate_search_index += 1
                     self.gate_observation_since = None
                     # Visible cycles counted at the previous search point
@@ -654,6 +669,24 @@ class MissionStateMachine(object):
                     now,
                 )
             return
+        if (self.config.passage_mode == "gate"
+                and observation_pending
+                and target.visible
+                and self.passage_visible_count >= visible_cycles
+                and self.gate_search_lane_hint is None):
+            lane = self._matching_search_lane(target.y)
+            if (lane is not None
+                    and abs(self.pose.y - lane)
+                    > self.config.position_xy_tolerance):
+                self.gate_search_lane_hint = (self.current_passage_index, lane)
+                self.gate_observation_since = None
+                self._reset_passage_visibility()
+                observation_goal = self._gate_observation_goal()
+                self.logs.append((
+                    "info",
+                    "Gate %d stable sighting redirects observation to lane %.2f"
+                    % (self.current_passage_index, lane),
+                ))
         align_z = target.z
         if observation_goal is not None:
             if observation_pending:
@@ -666,11 +699,6 @@ class MissionStateMachine(object):
             elif (self.config.passage_mode == "gate"
                     and self.current_passage_index == 2):
                 align_z = self.config.gate2_align_z
-            visible_cycles = (
-                self.config.gate1_visible_cycles
-                if self.current_passage_index == 1
-                else self.config.gate2_visible_cycles
-            )
             if self.passage_visible_count < visible_cycles:
                 return
             locked = (
@@ -684,6 +712,7 @@ class MissionStateMachine(object):
                 else:
                     self.gate2_alignment_locked = True
                 self.gate_cross_center = Goal(target.x, target.y, align_z)
+                self.gate_search_lane_hint = None
                 self.logs.append((
                     "info",
                     "Gate %d center committed from stable observation"
@@ -794,6 +823,8 @@ class MissionStateMachine(object):
         self.gate_cross_center = None
         self.gate_search_index = 0
         self.gate_observation_since = None
+        self.gate_search_lane_hint = None
+        self.realign_after_cross = True
         self._reset_passage_visibility()
         self._enter_safe_hold(reason, now)
         if self.state != States.SAFE_HOLD:
@@ -903,6 +934,7 @@ class MissionStateMachine(object):
         self._reset_passage_visibility()
         self.gate_search_index = 0
         self.gate_observation_since = None
+        self.gate_search_lane_hint = None
         return True
 
     def _gate_observation_goal(self):
@@ -959,11 +991,29 @@ class MissionStateMachine(object):
             if self.current_passage_index == 1
             else self.config.gate2_search_z
         )
-        return Goal(
+        goal = Goal(
             base.x,
             base.y + lane_offsets[lane_index],
             base.z if pass_index == 0 else search_z,
         )
+        if (self.gate_search_lane_hint is not None
+                and self.gate_search_lane_hint[0] == self.current_passage_index):
+            goal = Goal(base.x, self.gate_search_lane_hint[1], goal.z)
+        return goal
+
+    def _matching_search_lane(self, target_y):
+        """Return the legal observation lane nearest a visible target."""
+        center = (
+            self.config.gate1_observe_y
+            if self.current_passage_index == 1
+            else self.config.gate2_observe_y
+        )
+        step = self.config.gate_search_lane_offset
+        lanes = (center - step, center, center + step)
+        lane = min(lanes, key=lambda value: abs(value - target_y))
+        if abs(lane - target_y) > self.config.passage_cross_lateral_tolerance:
+            return None
+        return lane
 
     def _gate_observation_pending(self):
         """Require complete XYZ at the observation point before precise alignment."""
@@ -1263,22 +1313,22 @@ class MissionStateMachine(object):
                 if self.gate_cross_center is None:
                     blockers.append("committed gate center")
             else:
-                valid_target = (
-                    stream_usable
-                    and any(
+                if not stream_usable:
+                    blockers.append("fresh passage stream")
+                elif not self.realign_after_cross:
+                    valid_target = any(
                         target.kind == kind
                         and target.index == self.current_passage_index
                         and target.visible
                         for target in sample.targets
                     )
-                )
-                if not valid_target:
-                    blockers.append("fresh visible passage target")
-                if (self.resume_state == States.GATE_ALIGN
-                        and self.current_passage_index == 1
-                        and self.passage_visible_count
-                        < self.config.gate1_visible_cycles):
-                    blockers.append("stable gate/1 visibility")
+                    if not valid_target:
+                        blockers.append("fresh visible passage target")
+                    if (self.resume_state == States.GATE_ALIGN
+                            and self.current_passage_index == 1
+                            and self.passage_visible_count
+                            < self.config.gate1_visible_cycles):
+                        blockers.append("stable gate/1 visibility")
         if self.resume_state in RECOGNITION_STATES:
             sample = self.latest_recognition
             if (sample is None or not sample.valid or not self._fresh(
@@ -1373,6 +1423,7 @@ class MissionStateMachine(object):
                 and old_state in (States.CROSS_OBSTACLES, States.GATE_CROSS)):
             self.gate_search_index = 0
             self.gate_observation_since = None
+            self.gate_search_lane_hint = None
         if new_state == States.SAFE_HOLD:
             self.resume_state = old_state
             self.hold_since = now
@@ -1380,6 +1431,8 @@ class MissionStateMachine(object):
             self.recovery_ready_since = None
         self.state = new_state
         self.state_since = now
+        if new_state != States.SAFE_HOLD:
+            self.realign_after_cross = False
         self.state_version += 1
         self.logs.append(("info", "%s -> %s: %s" % (old_state, new_state, reason)))
 

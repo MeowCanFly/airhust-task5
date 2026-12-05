@@ -435,3 +435,57 @@ VM 同一提交已完成 `catkin_make`，`mission_control` 66/66 测试通过。
 
 三 seed 录包保存在 VM `~/airhust_data/gate-cross-realign/seed{42,7,2026}-three-*`。
 CI 通过后方可合入；合入后还需在最终 main 上重跑 10-seed 扩展。
+
+### 2026-12-05 补充：稳定途中观测提示合法门道
+
+seed 2 在最终 main 复跑时未到 map jump：首门六点搜索在 82.05 s 耗尽后 ABORT。
+实际 passage 中 gate/1 在 46.95–48.15 s 连续 7 个不同图像 stamp 稳定可见，
+中心 `(8.64, 2.50)`；当时飞机位于 `(8.16–8.28, 1.92–1.99)`，未到达搜索点 2
+`(8.032, 1.50)`，所以旧逻辑按“未完整 XYZ 到位不得锁定”持续返回；6 s 后推进
+搜索点并清空计数，错过已经可见的门。
+
+修复在不放宽 XYZ 到位和 3 帧新鲜可见规则的前提下，增加一次门道提示：仅当已在当前
+门取得连续 `visible_cycles` 个新鲜可见周期、且尚未到达当前搜索点时，将下一次观测
+目标 y 改到视觉门中心命中的合法任务书门道，并重置观测计时、搜索可见计数。飞机仍须
+完整 XYZ 到达该观测点，并重新取得连续 3 个不同图像 stamp，才可锁存门中心、进入
+对齐和穿越。提示只在该 passage index 内有效；搜索推进、布局更新、越窗重对齐或门
+锁存时清除，不把视觉目标直接当作穿越中心，也不绕过错误侧/新鲜度检查。
+
+输入 = mock 单测数据，seed 不适用。`test_state_machine.py` 61/61 通过（新增稳定
+途中可见提示后重定向、计数清零、完整 XYZ 到点和重新锁存用例）；评测契约 6/6、
+Python 3.8 AST、py_compile、`git diff --check` 通过。
+
+### 2026-12-05 补充：越窗保持后允许空 passage 流回到搜索
+
+在上述修复的最终 main `2f96ef7` 上复跑 seed 2，首门 GATE_CROSS 在 59.80 s
+越窗进入 SAFE_HOLD，并正确记录将重对齐 gate/1；但安全位置已经看不到门，旧恢复
+blocker 仍要求“新鲜可见目标”，因此 15 s 后 ABORT。该次失败排除了原始 map jump
+错误，暴露的是恢复门槛仍过严。
+
+修正：仅对“穿门越窗而进入 SAFE_HOLD”的恢复路径，要求 passage 数组仍新鲜且 valid；
+数组可为空。满足后直接回 `GATE_ALIGN`，由正常观测点与六点几何搜索重新找门。
+普通 SAFE_HOLD 恢复仍要求新鲜可见目标；passage 流超时/无效仍阻塞，15 s 后 ABORT。
+该差异由一次性 `realign_after_cross` 标记承载，离开 SAFE_HOLD 时清除，故不会放宽
+其他阶段的安全语义。
+
+输入 = mock 单测数据，seed 不适用。两项修复叠加后状态机 61/61、评测契约 6/6、
+Python 3.8 AST、py_compile、`git diff --check` 通过。
+
+VM 联合修复已完成 `catkin_make`，`mission_control` 67/67 测试通过。seed 2
+原始相机整机复飞为 **PASS**：动态 gate/1=(8.592, 2.500)，57.80 s 进入
+GATE_CROSS，73.75 s 进入 QR_INSPECT，92.85 s DONE，无 SAFE_HOLD/ABORT。
+录包 91.5 MB，SHA-256
+`f490edf57d092fa464c1b039045afab7d7852f5619e670308f76a21656b3c5bf`。
+
+随后同步已合入的视觉第二门修复（main `27b776b`），在最终候选 `b8afaae`
+串行回归核心三 seed：
+
+- seed 42：69.60 s DONE；首门 hint 在 30.85 s 实际触发；
+- seed 7：73.50 s DONE；
+- seed 2026：75.45 s DONE；首门 hint 在 32.00 s 实际触发；视觉 #113 生效后
+  两门无 SAFE_HOLD。
+
+最终最小遥测位于 VM `~/airhust_data/final-10seed-b8afaae/seed{42,7,2026}-*`。
+`b8afaae` CI 通过。视觉组对 seed 42/7/2026/2 的发布链审计均无序号、重复 stamp
+或发布缺口；seed 2 原图包与审计已上传 Release。10-seed 扩展未在最终首门修复后
+全量重跑，#12 的 10-seed 要求仍单独开放，不以 3-seed PASS 扩大统计结论。
