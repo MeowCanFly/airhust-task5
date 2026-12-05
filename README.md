@@ -2,9 +2,7 @@
 
 AirHust 2026 梯队任务第五关。四人小队协作完成无人机综合任务（穿门/穿环、二维码与图片识别、点云避障）。
 任务规则与评分标准见 [第五关任务书](docs/第五关任务书.pdf)，原始关卡说明见 [upstream-README](docs/upstream-README.md)。
-全部交付与答辩文档入口见 [docs/README.md](docs/README.md)。首次参加答辩的队员先读
-[零基础术语手册](docs/defense/glossary.md)，再按 [答辩总入口](docs/defense/README.md)
-选择自己的材料。
+全部交付文档入口见 [docs/README.md](docs/README.md)。
 
 ## 当前验收状态
 
@@ -31,8 +29,7 @@ AirHust 2026 梯队任务第五关。四人小队协作完成无人机综合任�
 - #47/#80 的受控失锁、固定偏航和近柱联合专项仍作为残余风险保留。
 
 详细最终结论见 [最终验收报告](docs/final-acceptance.md)、
-[提交评测就绪度](docs/evaluation-readiness.md)、
-[集成答辩手册](src/mission_control/docs/defense-guide.md) 与
+[提交评测就绪度](docs/evaluation-readiness.md) 与
 [集成验证记录](src/mission_control/docs/validation.md)。
 
 ## 目录结构

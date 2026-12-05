@@ -32,23 +32,7 @@
 - [../src/perception_vision/README.md](../src/perception_vision/README.md)：QR、PAD、门环
   检测、实时回放指标和模型信息。
 
-## 答辩材料
-
-- [defense/README.md](defense/README.md)：答辩材料入口、最终口径和证据等级。
-- [defense/glossary.md](defense/glossary.md)：面向零基础的 ROS、坐标、感知、
-  控制、状态机和证据术语手册。
-- [defense/team-overview.md](defense/team-overview.md)：团队分工、数据流、评分状态和
-  一页协作总览。
-- [defense/demo-script.md](defense/demo-script.md)：两/五/十分钟讲稿、四人三档口述、
-  无 Gazebo 演示和失败后备方案。
-- [defense/integration.md](defense/integration.md)：集成负责人答辩指南。
-- [defense/vision.md](defense/vision.md)：视觉负责人答辩指南。
-- [defense/pointcloud.md](defense/pointcloud.md)：点云负责人答辩指南。
-- [defense/avoidance.md](defense/avoidance.md)：避障负责人答辩指南。
-- [../src/mission_control/docs/defense-guide.md](../src/mission_control/docs/defense-guide.md)：
-  集成状态机、ROS 适配、动态首门、安全恢复、逐函数讲解和 12 问答。
-
-各包答辩与代码讲解主手册：
+## 模块代码讲解
 
 - [../src/mission_control/docs/defense-guide.md](../src/mission_control/docs/defense-guide.md)
 - [../src/perception_vision/docs/defense-guide.md](../src/perception_vision/docs/defense-guide.md)
