@@ -780,19 +780,21 @@ class MissionStateMachine(object):
         )
 
     @staticmethod
-    def layout_gate1_from_param(value):
+    def layout_gate1_from_param(value, expected_run_id=None):
         """Validate the atomic ``/mission_layout/gate1`` parameter.
 
-        Accepts ``{"frame_id": "map", "x": ..., "y": ...}`` and returns an
-        ``(x, y)`` map-coordinate tuple, or ``None`` when the value is not a
-        dict, has a wrong frame, is non-finite, out of bounds or off the
-        three task-book lanes. The caller must then fall back to the complete
-        fixed observation tuple — never mix defaults with a partially valid
-        layout (issue #11 vision review 2026-12-05, conditions 2/4).
+        Accepts ``{"frame_id": "map", "x": ..., "y": ..., "run_id": ...}``
+        and returns an ``(x, y)`` map-coordinate tuple. A value from another
+        roslaunch instance, with a wrong frame, non-finite field, out-of-bounds
+        x or off-lane y returns ``None``. The caller must then use the complete
+        fixed observation tuple, never a mixed layout
+        (issue #11 vision review 2026-12-05, conditions 2/4).
         """
         if not isinstance(value, dict):
             return None
         if value.get("frame_id") != "map":
+            return None
+        if expected_run_id and str(value.get("run_id", "")) != str(expected_run_id):
             return None
         try:
             x = float(value["x"])

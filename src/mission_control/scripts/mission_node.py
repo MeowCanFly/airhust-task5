@@ -49,6 +49,7 @@ class MissionNode(object):
         # the state machine keeps the fixed fallback observation point.
         self.layout_gate1_loaded = False
         self.last_layout_check = None
+        self.layout_run_id = str(rospy.get_param("/run_id", ""))
 
         # These are the only two publishers in the production mission node.
         self.goal_pub = rospy.Publisher(
@@ -115,7 +116,9 @@ class MissionNode(object):
             return
         if value is None:
             return
-        parsed = self.machine.layout_gate1_from_param(value)
+        parsed = self.machine.layout_gate1_from_param(
+            value, expected_run_id=self.layout_run_id
+        )
         if parsed is None:
             self.layout_gate1_loaded = True
             rospy.logwarn(
@@ -130,9 +133,12 @@ class MissionNode(object):
         if accepted:
             self.layout_gate1_loaded = True
             rospy.loginfo(
-                "First-gate layout loaded: gate1=(%.3f, %.3f) map, "
+                "First-gate layout loaded: run_id=%s gate1=(%.3f, %.3f) map, "
                 "observe_x = gate1_x - %.2f",
-                x, y, self.machine.config.gate1_observe_offset_x,
+                self.layout_run_id or "<none>",
+                x,
+                y,
+                self.machine.config.gate1_observe_offset_x,
             )
 
     def pose_cb(self, msg):

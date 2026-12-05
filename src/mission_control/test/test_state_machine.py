@@ -598,7 +598,13 @@ class StateMachineTest(unittest.TestCase):
         # A complete valid layout dict maps to an (x, y) tuple.
         self.assertEqual(
             MissionStateMachine.layout_gate1_from_param(
-                {"frame_id": "map", "x": 8.6113, "y": 1.5}
+                {
+                    "frame_id": "map",
+                    "x": 8.6113,
+                    "y": 1.5,
+                    "run_id": "run-a",
+                },
+                expected_run_id="run-a",
             ),
             (8.6113, 1.5),
         )
@@ -617,10 +623,18 @@ class StateMachineTest(unittest.TestCase):
             {"frame_id": "map", "x": 4.0, "y": 1.5},
             {"frame_id": "map", "x": 16.0, "y": 1.5},
             {"frame_id": "map", "x": 8.6113, "y": 2.0},
+            {
+                "frame_id": "map",
+                "x": 8.6113,
+                "y": 1.5,
+                "run_id": "previous-launch",
+            },
         )
         for value in bad_values:
             self.assertIsNone(
-                MissionStateMachine.layout_gate1_from_param(value),
+                MissionStateMachine.layout_gate1_from_param(
+                    value, expected_run_id="run-a"
+                ),
                 msg="should reject %r" % (value,),
             )
 
