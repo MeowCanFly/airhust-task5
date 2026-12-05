@@ -637,6 +637,31 @@ class StateMachineTest(unittest.TestCase):
                 ),
                 msg="should reject %r" % (value,),
             )
+        valid = {
+            "frame_id": "map",
+            "x": 8.6113,
+            "y": 1.5,
+            "run_id": "run-a",
+        }
+        self.assertIsNone(
+            MissionStateMachine.layout_gate1_from_param(
+                valid, expected_run_id=""
+            )
+        )
+        # A stale payload is rejected first, but the exact next-run payload
+        # is still accepted. The ROS adapter keeps polling on the stale case.
+        self.assertIsNone(
+            MissionStateMachine.layout_gate1_from_param(
+                dict(valid, run_id="previous-launch"),
+                expected_run_id="run-a",
+            )
+        )
+        self.assertEqual(
+            MissionStateMachine.layout_gate1_from_param(
+                valid, expected_run_id="run-a"
+            ),
+            (8.6113, 1.5),
+        )
 
     def test_set_layout_gate1_resets_visibility_counters(self):
         machine = MissionStateMachine(MissionConfig())
@@ -644,6 +669,8 @@ class StateMachineTest(unittest.TestCase):
         machine.passage_visible_key = (1, 8.05, 2.5)
         machine.passage_visible_count = 2
         machine.passage_visible_stamp = 12.34
+        machine.gate_search_index = 4
+        machine.gate_observation_since = 11.0
         # Adopting a layout moves the observation point: the old cycles
         # belong to different geometry and must not be stitched into the
         # new point's confirmation (#11 vision review, condition 5).
@@ -651,12 +678,53 @@ class StateMachineTest(unittest.TestCase):
         self.assertIsNone(machine.passage_visible_key)
         self.assertEqual(machine.passage_visible_count, 0)
         self.assertIsNone(machine.passage_visible_stamp)
+        self.assertEqual(machine.gate_search_index, 0)
+        self.assertIsNone(machine.gate_observation_since)
         # Invalid layout must not touch the counters.
         machine.passage_visible_key = (1, 8.05, 2.5)
         machine.passage_visible_count = 2
         machine.passage_visible_stamp = 12.34
         self.assertFalse(machine.set_layout_gate1(float("nan"), 2.5))
         self.assertEqual(machine.passage_visible_count, 2)
+
+    def test_layout_gate1_stale_run_waits_then_accepts_current(self):
+        stale = {
+            "frame_id": "map",
+            "x": 8.0,
+            "y": 3.5,
+            "run_id": "previous-launch",
+        }
+        current = {
+            "frame_id": "map",
+            "x": 9.4479,
+            "y": 2.5,
+            "run_id": "current-launch",
+        }
+        self.assertEqual(
+            MissionStateMachine.layout_gate1_status(
+                stale, "current-launch"
+            ),
+            ("wait", None),
+        )
+        self.assertEqual(
+            MissionStateMachine.layout_gate1_status(
+                current, ""
+            ),
+            ("wait", None),
+        )
+        self.assertEqual(
+            MissionStateMachine.layout_gate1_status(
+                dict(current, frame_id="world"),
+                "current-launch",
+            ),
+            ("invalid", None),
+        )
+        self.assertEqual(
+            MissionStateMachine.layout_gate1_status(
+                current, "current-launch"
+            ),
+            ("ready", (9.4479, 2.5)),
+        )
 
     def test_gate1_search_point_advance_resets_visibility_counters(self):
         machine = focused_machine(States.GATE_ALIGN, initial_pose=(8.05, 2.5, 1.6))

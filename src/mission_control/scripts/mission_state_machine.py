@@ -790,11 +790,11 @@ class MissionStateMachine(object):
         fixed observation tuple, never a mixed layout
         (issue #11 vision review 2026-12-05, conditions 2/4).
         """
-        if not isinstance(value, dict):
+        if not expected_run_id or not isinstance(value, dict):
             return None
         if value.get("frame_id") != "map":
             return None
-        if expected_run_id and str(value.get("run_id", "")) != str(expected_run_id):
+        if str(value.get("run_id", "")) != str(expected_run_id):
             return None
         try:
             x = float(value["x"])
@@ -808,6 +808,28 @@ class MissionStateMachine(object):
         if not any(abs(y - lane) <= 0.1 for lane in (1.5, 2.5, 3.5)):
             return None
         return (x, y)
+
+    @staticmethod
+    def layout_gate1_status(value, expected_run_id):
+        """Classify one parameter read as wait, invalid or ready.
+
+        A missing/empty current run ID or a payload from another launch means
+        the current payload has not arrived yet: the ROS adapter must keep
+        polling. Only a current-run payload that fails content validation is
+        an ``invalid`` terminal fallback for this launch.
+        """
+        if not isinstance(value, dict):
+            return ("invalid", None)
+        if not expected_run_id:
+            return ("wait", None)
+        if str(value.get("run_id", "")) != str(expected_run_id):
+            return ("wait", None)
+        parsed = MissionStateMachine.layout_gate1_from_param(
+            value, expected_run_id=expected_run_id
+        )
+        if parsed is None:
+            return ("invalid", None)
+        return ("ready", parsed)
 
     def set_layout_gate1(self, x, y):
         """Register the first-gate plane position (map) from the map package.
@@ -828,6 +850,8 @@ class MissionStateMachine(object):
         # geometry and must not be stitched into the new point's
         # confirmation (issue #11 vision review 2026-12-05, condition 5).
         self._reset_passage_visibility()
+        self.gate_search_index = 0
+        self.gate_observation_since = None
         return True
 
     def _gate_observation_goal(self):
