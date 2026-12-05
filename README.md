@@ -207,34 +207,46 @@ Livox CustomMsg
 标准环境是 Ubuntu 20.04 + ROS Noetic，并需要 PX4 SITL、Gazebo Classic、MAVROS、
 Livox ROS1 underlay、OpenCV、NumPy、pyzbar、Ultralytics 和 ONNX Runtime。
 
-```bash
+```zsh
 cd ~/airhust-task5
 
-source /opt/ros/noetic/setup.bash
-source ~/airhust_ws/devel/setup.bash
+source /opt/ros/noetic/setup.zsh
+source ~/airhust_ws/devel/setup.zsh --extend
+
+ln -sf /opt/ros/noetic/share/catkin/cmake/toplevel.cmake src/CMakeLists.txt
+catkin_make -j2
+source devel/setup.zsh --extend
 
 export AIRHUST_PX4_DIR="$HOME/PX4-Autopilot"
 export ROS_PACKAGE_PATH="$AIRHUST_PX4_DIR:$AIRHUST_PX4_DIR/Tools/sitl_gazebo:$ROS_PACKAGE_PATH"
 export GAZEBO_PLUGIN_PATH="$HOME/airhust_ws/devel/lib:$AIRHUST_PX4_DIR/build/px4_sitl_default/build_gazebo${GAZEBO_PLUGIN_PATH:+:$GAZEBO_PLUGIN_PATH}"
 export GAZEBO_MODEL_PATH="$AIRHUST_PX4_DIR/Tools/simulation/gazebo/sitl_gazebo/models${GAZEBO_MODEL_PATH:+:$GAZEBO_MODEL_PATH}"
 export LD_LIBRARY_PATH="$HOME/airhust_ws/devel/lib:$AIRHUST_PX4_DIR/build/px4_sitl_default/build_gazebo${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-
-ln -sf /opt/ros/noetic/share/catkin/cmake/toplevel.cmake src/CMakeLists.txt
-catkin_make -j2
-source devel/setup.bash --extend
 ```
 
 视觉首次运行还需：
 
-```bash
+```zsh
 sudo apt-get install -y libzbar0
 python3 -m pip install --user -r src/perception_vision/requirements.txt
 python3 -m pip install --user -r src/perception_vision/requirements-yolo.txt
 ```
+启动前检查：
+```zsh
+rospack find mission_control
+rospack find airhust_complete_mission
+rospack find perception_vision
+rospack find perception_pointcloud
+rospack find planning_avoidance
+rospack find px4
+rospack find simulation
+
+roslaunch --files mission_control bringup.launch
+```
 
 只启动地图和传感器：
 
-```bash
+```zsh
 export DISPLAY=:0
 roslaunch airhust_complete_mission mission.launch \
   seed:=42 gui:=false interactive:=false
@@ -242,7 +254,7 @@ roslaunch airhust_complete_mission mission.launch \
 
 启动完整任务：
 
-```bash
+```zsh
 export DISPLAY=:0
 roslaunch mission_control bringup.launch \
   seed:=42 gui:=false interactive:=false
@@ -253,7 +265,7 @@ roslaunch mission_control bringup.launch \
 
 测试：
 
-```bash
+```zsh
 python3 src/mission_control/test/test_state_machine.py
 python3 src/mission_control/test/test_evaluation_contract.py
 python3 src/planning_avoidance/tests/test_apf_core.py
@@ -266,7 +278,7 @@ catkin_test_results
 
 也可分别运行：
 
-```bash
+```zsh
 catkin_make run_tests_perception_vision
 catkin_make run_tests_perception_pointcloud
 ```
