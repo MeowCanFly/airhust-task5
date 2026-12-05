@@ -150,12 +150,16 @@ class StateMachineTest(unittest.TestCase):
         for name, pose, vision_fresh, offboard, expected in cases:
             with self.subTest(name=name):
                 machine = focused_machine(States.GATE_CROSS)
-                common_inputs(machine, 10.1, pose=(7.8, -1.9, 1.6))
+                common_inputs(machine, 10.1, pose=(7.8, -2.5, 1.6))
                 machine.add_passage_targets(PassageBatch(
                     stamp=10.1, received=10.1, frame_id="map", targets=[]
                 ))
                 update(machine, 10.1)
+                self.assertEqual(machine.state, States.GATE_CROSS)
+                common_inputs(machine, 10.8, pose=(7.8, -2.5, 1.6))
+                update(machine, 10.8)
                 self.assertEqual(machine.state, States.SAFE_HOLD)
+                self.assertEqual(machine.resume_state, States.GATE_CROSS)
                 held_goal = machine.goal
 
                 now = 11.2
@@ -197,12 +201,16 @@ class StateMachineTest(unittest.TestCase):
                 )
                 machine.current_passage_index = 2
                 machine.gate_cross_center = Goal(11.5, -1.5, 1.6)
-                common_inputs(machine, 10.1, pose=(11.1, -0.9, 1.6))
+                common_inputs(machine, 10.1, pose=(11.1, -1.5, 1.6))
                 machine.add_passage_targets(PassageBatch(
                     stamp=10.1, received=10.1, frame_id="map", targets=[]
                 ))
                 update(machine, 10.1)
+                self.assertEqual(machine.state, States.GATE_CROSS)
+                common_inputs(machine, 10.8, pose=(11.1, -1.5, 1.6))
+                update(machine, 10.8)
                 self.assertEqual(machine.state, States.SAFE_HOLD)
+                self.assertEqual(machine.resume_state, States.GATE_CROSS)
                 held_goal = machine.goal
 
                 now = 11.1
@@ -474,11 +482,14 @@ class StateMachineTest(unittest.TestCase):
         """The gate-cleared confirmation also waits out the recovery dwell."""
         machine = focused_machine(States.GATE_CROSS)
         machine.config.safe_hold_recovery_dwell = 1.0
-        common_inputs(machine, 10.1, pose=(7.8, -1.9, 1.6))
+        common_inputs(machine, 10.1, pose=(7.8, -2.5, 1.6))
         machine.add_passage_targets(PassageBatch(
             stamp=10.1, received=10.1, frame_id="map", targets=[]
         ))
         update(machine, 10.1)
+        self.assertEqual(machine.state, States.GATE_CROSS)
+        common_inputs(machine, 10.8, pose=(7.8, -2.5, 1.6))
+        update(machine, 10.8)
         self.assertEqual(machine.state, States.SAFE_HOLD)
 
         cleared_pose = (8.95, -2.5, 1.6)
@@ -1188,6 +1199,21 @@ class StateMachineTest(unittest.TestCase):
         ))
         update(machine, 10.2)
         self.assertEqual(machine.state, States.SAFE_HOLD)
+        self.assertEqual(machine.resume_state, States.GATE_ALIGN)
+        self.assertFalse(machine.gate1_alignment_locked)
+        self.assertIsNone(machine.gate_cross_center)
+        self.assertEqual(machine.gate_search_index, 0)
+
+        # Recovery must not resume the abandoned GATE_CROSS. It requires a
+        # fresh visible gate and returns to GATE_ALIGN for a new commit.
+        for stamp in (11.0, 11.2, 11.4):
+            common_inputs(machine, stamp, pose=(8.0, -2.2, 1.6))
+            machine.add_passage_targets(passage(
+                stamp, kind="gate", index=1, visible=True
+            ))
+            update(machine, stamp)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertFalse(machine.gate1_alignment_locked)
 
     def test_ring_cross_continues_from_committed_center_when_target_hides(self):
         machine = focused_machine(States.RING_CROSS, passage_mode="ring")
@@ -1201,6 +1227,31 @@ class StateMachineTest(unittest.TestCase):
         self.assertEqual(machine.state, States.RING_CROSS)
         self.assertAlmostEqual(machine.goal.x, 9.6)
         self.assertEqual((machine.goal.y, machine.goal.z), (-4.5, 1.2))
+
+    def test_gate2_cross_window_recovery_returns_to_alignment(self):
+        machine = focused_machine(
+            States.GATE_CROSS, initial_pose=(10.7, -1.5, 1.6)
+        )
+        machine.current_passage_index = 2
+        machine.gate2_alignment_locked = True
+        machine.gate_cross_center = Goal(11.5, -1.5, 1.6)
+        common_inputs(machine, 10.1, pose=(10.7, -0.9, 1.6))
+        machine.add_passage_targets(PassageBatch(
+            stamp=10.1, received=10.1, frame_id="map", targets=[]
+        ))
+        update(machine, 10.1)
+        self.assertEqual(machine.state, States.SAFE_HOLD)
+        self.assertEqual(machine.resume_state, States.GATE_ALIGN)
+        self.assertFalse(machine.gate2_alignment_locked)
+        self.assertIsNone(machine.gate_cross_center)
+
+        common_inputs(machine, 11.0, pose=(10.7, -1.5, 1.6))
+        machine.add_passage_targets(passage(
+            11.0, kind="gate", index=2, visible=True
+        ))
+        update(machine, 11.0)
+        self.assertEqual(machine.state, States.GATE_ALIGN)
+        self.assertFalse(machine.gate2_alignment_locked)
 
     def test_ring_cross_stops_on_target_timeout(self):
         machine = focused_machine(States.RING_CROSS, passage_mode="ring")
