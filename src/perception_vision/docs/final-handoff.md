@@ -1,11 +1,11 @@
-# 第五关视觉模块最终交接与验收材料
+# 第五关视觉模块历史验收附录
 
 本文档仅使用 Markdown 归档。任务书 PDF 只作为只读依据，本模块没有生成 Word 或 PDF 交付件。
 
-## 当前基线
+## 版本说明
 
-- 当前集成基线：`27b776b`。
-- 视觉候选分支：`fix/perception_vision-gate2-side-opening`，对应 PR #113。
+- 当前生产代码基线为 `ef1e4fb`，整机验收候选为 `b8afaae`。完整零基础讲解以[答辩与代码讲解手册](defense-guide.md)为准。
+- 历史视觉修复 PR #113 从 `fix/perception_vision-gate2-side-opening` 合入，提交为 `27b776b`。
 - PR #113 包含两项第二门回归：两侧开口统一使用墙段保护，以及连续观测确认后锁定门道。
 - 视觉节点继续遵守 [interfaces.md](../../../docs/interfaces.md)：5 Hz 发布 `/vision/recognitions` 和 `/vision/passage_targets`，不控制飞行状态，不发布 setpoint，不读取 Gazebo 真值参与控制。
 
@@ -62,7 +62,7 @@ seed 2026 的 `pangu` 在 73.404–74.404 s 始终被 ONNX 以 0.963–0.972 的
 
 ### 全包测试
 
-- 最终候选 `cdda418` 在 Noetic VM：全工作区 **258 tests, 0 errors, 0 failures, 0 skipped**。
+- 历史候选 `cdda418` 在 Noetic VM：全工作区 **258 tests, 0 errors, 0 failures, 0 skipped**。
 - PR #95 修改后的 `perception_vision`：**36 tests, 0 errors, 0 failures, 0 skipped**。
 - PR #113 修改后的 `perception_vision`：**38 tests, 0 errors, 0 failures, 0 skipped**。
 - PR #95 的 GitHub Actions build 通过。
@@ -159,15 +159,15 @@ SHA-256 `9e765d8e0831059c1249dc6cf669c25195b3d0b2f44006bddf0ae29b5590bd3e`。
 
 证据：[issue95-pad-continuity-seed2026-20261205-final.tar.gz](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/issue95-pad-continuity-seed2026-20261205-final.tar.gz)，SHA-256 `11ca67b94381f1b6c78ed925c352c50e6880c50d465fe4eafe71625a2693492f`。
 
-## 未解决风险
+## 历史集成复核与风险
 
-- **最终集成候选 `cdda418` 已完成三 seed 通过。** seed 42/7/2026 分别识别
+- **历史集成候选 `cdda418` 已完成三 seed 通过。** seed 42/7/2026 分别识别
   `doubao/qianwen/pangu`，均完成两门、匹配 PAD 和 `DONE`。
 - **首门位置搜索已由集成侧实现。** 默认 launch 在两个高度上覆盖
   y=1.5/2.5/3.5 m 六个门道航点；视觉仍只输出相机可见的真实检测，不读取真值。
 - 早期 `cb197bd` 在 seed 7 的固定观测点曾连续 274 个周期看不到门心，这推动集成侧增加
-  双高度、三车道搜索；最终 `cdda418` 的 seed 7 已完成整机闭环。
-- 最终三 seed 的详细状态、落点与几何碰撞复核见 `src/mission_control/docs/validation.md`。
+  双高度、三车道搜索；历史候选 `cdda418` 的 seed 7 已完成整机闭环。
+- 三 seed 的详细状态、落点与几何碰撞复核见[集成验收记录](../../mission_control/docs/validation.md)。
 - 第二门候选存在少量 200–273 ms 回调，但测试中没有造成发布缺口。后续若目标机 CPU 更慢，应增加搜索预算或降低候选数，并以新回放证明不会牺牲正确侧检出。
 
 ## 答辩素材
