@@ -5,6 +5,8 @@
 `scripts/mock_mission_input.py` 仅是 ROS 测试输入与服务 mock，不是生产节点，
 不得与真实 MAVROS/感知发布者同时运行，也不会由生产 bringup 启动。
 第一次阅读代码请先按 `docs/state-machine-guide.md` 的顺序阅读，不必从所有参数开始。
+如果完全不了解 ROS 或状态机，直接按 `docs/defense-guide.md` 从零基础讲解、接口、
+逐状态行为、失败恢复、测试和答辩问答阅读。
 
 ## 接口边界
 
@@ -176,9 +178,10 @@ roslaunch mission_control bringup.launch seed:=42 gui:=false # 可复现
 会将其置于 `GAZEBO_MODEL_PATH` 首位。若未出帧，应检查模型搜索路径、插件加载和
 PX4 `mid360.csv` 环境，不能用 mock 数据替代实时验收。
 
-视觉已有结果表明接近门平面时可能失锁；在当前“不可见不得继续”的契约下，
-状态机会进入 `SAFE_HOLD`，持续失锁最终 `ABORT`。这是闭环联调的已知阻断风险，
-不得通过使用历史门位姿绕过。三 seed 记录见 `docs/validation.md`。
+视觉接近门平面时仍可能短暂失锁。最终逻辑只允许在完整 XYZ 到安全观测点并取得
+连续 3 个不同图像 stamp 后锁存中心，再沿锁存中心完成一次固定距离、横向/高度受限的
+穿越；passage 流本身超时或 `valid=false` 仍进入 `SAFE_HOLD`。越出穿越窗口时撤下旧
+中心，安全恢复后回到 `GATE_ALIGN` 重新搜索，不允许使用任意历史门位姿继续飞。
 
 每次验收都从新进程启动，并使用独立日志。正常结束后按 `Ctrl-C` 关闭本次
 `roslaunch`，确认 Gazebo/PX4 已退出后再启动下一个 seed：
@@ -192,9 +195,11 @@ grep -E 'LAYOUT seed=| -> |SAFE_HOLD|MISSION ABORT' \
   ~/airhust_data/integration/seed42.log
 ```
 
-最终候选 `cdda418` 已完成 seed 42、7、2026 三轮 `INIT -> DONE`；内部 3-seed
-阶段验收为 3/3，`#12` 要求的至少 10-seed 扩展仍未完成。
-每轮 LAYOUT、QR、落点误差和几何碰撞复核见 `docs/validation.md`。
+最终生产代码基线为 `ef1e4fb`，最终整机候选为 `b8afaae`；两者生产代码一致。核心
+seed 42、7、2026 三轮均 `INIT -> DONE`，完成时间为 69.60、73.50、75.45 s；
+seed 2 原始相机架次也在 92.85 s 到达 `DONE`。`#12` 的 10-seed 扩展未完成。
+最终文档收尾时本工作区重新执行状态机 61/61、启动契约 6/6；VM 包级 mission_control
+67/67。`cdda418` 的 258 tests、47/47 和旧落点/净空数字只作为历史证据。
 `seed` 默认值为 `-1`：生成器会从系统随机源选择并记录实际正整数种子；显式传非负
 `seed:=N` 才固定布局。评测证据必须记录日志中实际 `LAYOUT seed=...` 原文。
 

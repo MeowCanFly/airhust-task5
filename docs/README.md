@@ -21,8 +21,8 @@
 
 - [evaluation-readiness.md](evaluation-readiness.md)：按任务书得分点核对实现、证据、差距、
   干净克隆最短操作、三 seed 矩阵、异常注入、证据模板和提交前清单。
-- [final-acceptance.md](final-acceptance.md)：最终代码、构建测试、三 seed LAYOUT、
-  状态、落点、柱体净空和门墙碰撞复核。
+- [final-acceptance.md](final-acceptance.md)：`ef1e4fb` 最终代码、核心三 seed、
+  seed 2 原图架次、证据等级和残余边界。
 - [../src/mission_control/docs/validation.md](../src/mission_control/docs/validation.md)：
   集成状态机、构建、失败语义与历史整机验证的原始记录。
 - [../src/planning_avoidance/README.md](../src/planning_avoidance/README.md)：APF 参数、
@@ -34,15 +34,28 @@
 
 ## 答辩材料
 
-- [defense/README.md](defense/README.md)：答辩材料入口和证据等级。
+- [defense/README.md](defense/README.md)：答辩材料入口、最终口径和证据等级。
+- [defense/glossary.md](defense/glossary.md)：面向零基础的 ROS、坐标、感知、
+  控制、状态机和证据术语手册。
 - [defense/team-overview.md](defense/team-overview.md)：团队分工、数据流、评分状态和
   一页协作总览。
+- [defense/demo-script.md](defense/demo-script.md)：两/五/十分钟讲稿、四人三档口述、
+  无 Gazebo 演示和失败后备方案。
 - [defense/integration.md](defense/integration.md)：集成负责人答辩指南。
 - [defense/vision.md](defense/vision.md)：视觉负责人答辩指南。
 - [defense/pointcloud.md](defense/pointcloud.md)：点云负责人答辩指南。
 - [defense/avoidance.md](defense/avoidance.md)：避障负责人答辩指南。
+- [../src/mission_control/docs/defense-guide.md](../src/mission_control/docs/defense-guide.md)：
+  集成状态机、ROS 适配、动态首门、安全恢复、逐函数讲解和 12 问答。
 
-各包最终交接材料：
+各包答辩与代码讲解主手册：
+
+- [../src/mission_control/docs/defense-guide.md](../src/mission_control/docs/defense-guide.md)
+- [../src/perception_vision/docs/defense-guide.md](../src/perception_vision/docs/defense-guide.md)
+- [../src/perception_pointcloud/docs/defense-code-guide.md](../src/perception_pointcloud/docs/defense-code-guide.md)
+- [../src/planning_avoidance/docs/DEFENSE_AND_CODE_GUIDE.md](../src/planning_avoidance/docs/DEFENSE_AND_CODE_GUIDE.md)
+
+历史验收与详细数据附录：
 
 - [../src/perception_vision/docs/final-handoff.md](../src/perception_vision/docs/final-handoff.md)
 - [../src/perception_pointcloud/docs/defense-notes.md](../src/perception_pointcloud/docs/defense-notes.md)
