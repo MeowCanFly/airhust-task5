@@ -373,9 +373,16 @@ class AvoidanceNode(object):
         self._ctrl.reset()
         self._hover_reason = None
         self._hover_anchor = None
-        # 新目标清除锚点闩锁（#108）：不同 passage 不得沿用旧锚点。
-        self._hold_latch_anchor = None
-        self._hold_latch_goal = None
+        # 锚点闩锁 episode 匹配（#108 修复）：mission_control 越窗/恢复会重发
+        # goal=当前位姿（force bump goal_version），新 goal 距闩锁锚点 ≤
+        # hold_latch_radius 视为同一 passage episode，保留闩锁止累积走锚；
+        # 仅当新目标远离锚点（换 passage）才清除。
+        if (self._hold_latch_anchor is not None
+                and math.hypot(new_goal[0] - self._hold_latch_anchor[0],
+                               new_goal[1] - self._hold_latch_anchor[1])
+                > self._hold_latch_radius):
+            self._hold_latch_anchor = None
+            self._hold_latch_goal = None
         rospy.loginfo("收到新目标 (%.2f, %.2f, %.2f)", goal.x, goal.y, goal.z)
 
     def _on_state(self, msg):
@@ -654,7 +661,10 @@ class AvoidanceNode(object):
                     and self._hold_predict_time > 0.0):
                 latch_near = (
                     self._hold_latch_anchor is not None
-                    and self._hold_latch_goal == self._goal
+                    and self._goal is not None
+                    and math.hypot(self._goal[0] - self._hold_latch_anchor[0],
+                                   self._goal[1] - self._hold_latch_anchor[1])
+                    <= self._hold_latch_radius
                     and math.hypot(pos[0] - self._hold_latch_anchor[0],
                                    pos[1] - self._hold_latch_anchor[1])
                     <= self._hold_latch_radius)
