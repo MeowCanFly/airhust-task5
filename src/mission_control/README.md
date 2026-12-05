@@ -44,7 +44,8 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
 - 首门 `GATE_ALIGN` 在视觉流有效但尚未跟踪到门时，先前往首观测点。观测点默认
   `(8.05, 2.50, 1.60)`；当地图包发布 `/mission_layout/gate1`（map 系单参数 dict，
   见 docs/interfaces.md）时，观测点自动取 `(gate1_x - gate1_observe_offset_x, gate1_y, 1.60)`，
-  使观测距离对不同 seed 的门位置保持一致；参数未出现时回落固定值，行为不变。
+  使观测距离对不同 seed 的门位置保持一致。dict 必须带本轮 roslaunch `run_id`；
+  参数未出现、非法或属于旧启动时回落固定值，行为不变。
   第一门越线后，gate/2 尚未跟踪时先前往第二门观测点
   `(10.48, 2.50, 2.28)`。若一个观测点连续 6 秒没有目标，状态机按任务书固定的
   1 m 门道间距搜索 `y=1.50`、`2.50`、`3.50 m`，再在第二高度重扫三条门道
@@ -103,7 +104,7 @@ INIT -> TAKEOFF -> HOVER_3S -> CROSS_OBSTACLES
 | `passage_cross_lateral_tolerance` (0.35 m) | 对齐后穿越的横向窗口；覆盖门区静态推力造成的实测约 0.29 m 瞬态偏差，超过即悬停 |
 | `obstacle_climb_x` / `obstacle_cross_height` (0.5 / 2.0 m) | 在进入柱区前完成高度转换；高于任务书 1.5 m 柱顶并按 0.10 m 高度容差保留约 0.35 m 最坏净空 |
 | `gate1_observe_x/y/z` (8.05 / 2.50 / 1.60 m) | seed 42 实飞验证的首门观测点（布局参数缺失时的回落值）；2.20 m 会让下降过程快速失锁 |
-| `gate1_observe_offset_x` (0.56 m) | 布局模式下首门观测点与门面 map x 的相对距离，来自 seed 42 已验证观测距离；读到原子参数 `/mission_layout/gate1`（frame/数值/门道校验通过）后观测点取 `(gate1_x - 0.56, gate1_y, gate1_observe_z)`；读不到时回落上行的固定值，非法时整体拒绝并记录 warn 日志、不与默认值混用；观测点切换与搜索航点切换都会清空可见周期计数 |
+| `gate1_observe_offset_x` (0.56 m) | 布局模式下首门观测点与门面 map x 的相对距离，来自 seed 42 已验证观测距离；读到原子参数 `/mission_layout/gate1`（当前 run ID/frame/数值/门道校验通过）后观测点取 `(gate1_x - 0.56, gate1_y, gate1_observe_z)`；读不到时回落上行的固定值，非法时整体拒绝并记录 warn 日志、不与默认值混用；观测点切换与搜索航点切换都会清空可见周期计数 |
 | `gate2_observe_x/y/z` (10.48 / 2.50 / 2.28 m) | 首门越线后 gate/2 未入画时的接近点，来自门 2 隔离段验证 |
 | `gate1_align_z` (1.60 m) | #11 视觉组 0673a47 实飞低位失锁对照：保持实测航向时机高 1.60 m 为 12/12 可观测；只改首门 GATE_ALIGN 目标高度，穿越高度仍需实飞验证 |
 | `gate2_align_z` (1.60 m) | 第二门观测点降到 2.28 m 后先在 1.60 m 对齐；穿越沿用锁存对齐高度 |

@@ -335,10 +335,11 @@ seed=2026 pillars=[(-3.9895,-2.7579),(-4.6461,-4.9216),(-8.2633,-1.7733),(-7.346
 
 依据视觉组 seed 7（首门 0/27 检出，观测点距门面 1.40 m）与 seed 42（门在 y=1.5，
 固定观测 y=2.5 横向错开 1 m）的取证，首门观测点改为按布局动态计算：
-`mission_spawner` 生成门布局后发布 `/mission_layout/gate1_x|gate1_y`（map 系，
-world→map 转换在 `airhust_complete_mission` 内完成），`mission_control` 新增
-`gate1_observe_offset_x=0.56`，读到布局参数后观测点取 `(gate1_x - 0.56, gate1_y, 1.60)`，
-读不到时回落固定值 `(8.05, 2.50, 1.60)`，行为与此前版本一致。布局模式下门道搜索
+`mission_spawner` 生成门布局后原子发布 `/mission_layout/gate1`（map 系，
+world→map 转换在 `airhust_complete_mission` 内完成；其后补充 run ID 版本绑定），
+`mission_control` 新增 `gate1_observe_offset_x=0.56`，读到布局参数后观测点取
+`(gate1_x - 0.56, gate1_y, 1.60)`，读不到时回落固定值 `(8.05, 2.50, 1.60)`。
+布局模式下门道搜索
 从实际门道出发，仍只访问任务书三条合法门道（1.50/2.50/3.50 m）；不读取 Gazebo
 真值，不改视觉接口，0.5 s 时效检查与 3 帧新鲜可见确认保留。
 
@@ -359,7 +360,8 @@ seed 2026 → (8.8195, 1.50)）。
 针对 #11 视觉侧复核（2026-12-05 01:35）的条件 2/4/5 修正上一节实现：
 
 - **原子参数**：`mission_spawner` 改为一次性写入 `/mission_layout/gate1`（单参数 dict
-  `{"frame_id":"map","x":…,"y":…}`），消除分写两参数的"新 x + 旧 y"读取窗口；
+  `{"frame_id":"map","x":…,"y":…,"run_id":…}`），消除分写两参数的"新 x + 旧 y"
+  读取窗口；启动时先删除上一轮参数，dict 用本轮 roslaunch `/run_id` 绑定版本；
   `mission_control` 读单参数并用纯函数 `layout_gate1_from_param` 校验
   （frame=`map`、有限、x∈[5,15]、y 为 1.5/2.5/3.5 门道 ±0.1），非法整体拒绝并记
   warn 日志，回落完整固定观测点，不与默认值混用。采纳后不再重读，无飞行中热更新。
@@ -369,6 +371,7 @@ seed 2026 → (8.8195, 1.50)）。
 输入 = mock 单测数据，seed 不适用。本地 `python3
 src/mission_control/test/test_state_machine.py` 共 54/54 通过（新增 3 项：原子参数
 校验含 12 组负例、采纳布局清空计数且非法输入不清、搜索航点切换清空计数）；
-`test_spawn_seed.py` 2/2；py_compile、launch XML、`git diff --check` 通过。
+`test_spawn_seed.py` 4/4 通过（单参数原子 payload、run ID 绑定和启动清除旧值）；
+评测契约 6/6、Python 3.8 AST、py_compile、launch XML、`git diff --check` 通过。
 **未执行** `catkin_make`、ROS mock 与 seed 42/7/2026 整机复飞（本地无 ROS/Gazebo），
 以 CI 与 VM 实飞为准。
