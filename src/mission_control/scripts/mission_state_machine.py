@@ -104,6 +104,9 @@ class MissionConfig:
     gate1_observe_x: float = 8.05
     gate1_observe_y: float = 2.5
     gate1_observe_z: float = 1.6
+    # Approach distance kept in front of the actual gate plane when the map
+    # package publishes the layout (issue #11, 2026-12-05).
+    gate1_observe_offset_x: float = 0.56
     gate1_search_z: float = 2.28
     gate1_align_z: float = 1.6
     gate1_visible_cycles: int = 3
@@ -288,6 +291,9 @@ class MissionStateMachine(object):
         self.gate2_alignment_locked = False
         self.gate_observation_since = None
         self.gate_search_index = 0
+        # First-gate plane position in map coordinates, published by the map
+        # package via /mission_layout/* (None keeps the fixed fallback).
+        self.layout_gate1 = None  # type: Optional[tuple]
         self.gate_cross_center = None  # type: Optional[Goal]
 
         # Recovery and MAVROS service bookkeeping.
@@ -769,15 +775,41 @@ class MissionStateMachine(object):
             and abs(self.pose.z - center.z) <= self.config.position_z_tolerance
         )
 
+    def set_layout_gate1(self, x, y):
+        """Register the first-gate plane position (map) from the map package.
+
+        Invalid input is ignored and the machine keeps the fixed fallback
+        observation point. Returns True when the layout was accepted.
+        """
+        try:
+            x = float(x)
+            y = float(y)
+        except (TypeError, ValueError):
+            return False
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return False
+        self.layout_gate1 = (x, y)
+        return True
+
     def _gate_observation_goal(self):
         if self.config.passage_mode != "gate":
             return None
         if self.current_passage_index == 1:
-            base = Goal(
-                self.config.gate1_observe_x,
-                self.config.gate1_observe_y,
-                self.config.gate1_observe_z,
-            )
+            if self.layout_gate1 is not None:
+                # The map package publishes the actual first-gate plane
+                # position; keep the validated approach distance instead of
+                # the fixed world-frame guess (issue #11, 2026-12-05).
+                base = Goal(
+                    self.layout_gate1[0] - self.config.gate1_observe_offset_x,
+                    self.layout_gate1[1],
+                    self.config.gate1_observe_z,
+                )
+            else:
+                base = Goal(
+                    self.config.gate1_observe_x,
+                    self.config.gate1_observe_y,
+                    self.config.gate1_observe_z,
+                )
         elif self.current_passage_index == 2:
             base = Goal(
                 self.config.gate2_observe_x,
@@ -794,6 +826,17 @@ class MissionStateMachine(object):
             -self.config.gate_search_lane_offset,
             self.config.gate_search_lane_offset,
         )
+        if self.current_passage_index == 1 and self.layout_gate1 is not None:
+            # With a known gate lane, search only the three task-book lanes
+            # ordered from the actual one, so fallback points stay legal.
+            center = self.config.gate1_observe_y
+            lane_step = self.config.gate_search_lane_offset
+            legal_lanes = (center - lane_step, center, center + lane_step)
+            gate_y = self.layout_gate1[1]
+            lanes = [gate_y] + [
+                lane for lane in legal_lanes if abs(lane - gate_y) > 1e-9
+            ]
+            lane_offsets = tuple(lane - gate_y for lane in lanes[:3])
         index = min(max(self.gate_search_index, 0), 5)
         lane_index = index % len(lane_offsets)
         pass_index = index // len(lane_offsets)

@@ -12,6 +12,7 @@
     <arg name="gate1_observe_x" default="8.05"/>
     <arg name="gate1_observe_y" default="2.5"/>
     <arg name="gate1_observe_z" default="1.6"/>
+    <arg name="gate1_observe_offset_x" default="0.56"/>
     <arg name="gate1_search_z" default="2.28"/>
     <arg name="gate1_align_z" default="1.6"/>
     <arg name="gate2_observe_x" default="10.48"/>
@@ -51,6 +52,7 @@
         <param name="gate1_observe_x" value="$(arg gate1_observe_x)"/>
         <param name="gate1_observe_y" value="$(arg gate1_observe_y)"/>
         <param name="gate1_observe_z" value="$(arg gate1_observe_z)"/>
+        <param name="gate1_observe_offset_x" value="$(arg gate1_observe_offset_x)"/>
         <param name="gate1_search_z" value="$(arg gate1_search_z)"/>
         <param name="gate1_align_z" value="$(arg gate1_align_z)"/>
         <param name="gate2_observe_x" value="$(arg gate2_observe_x)"/>

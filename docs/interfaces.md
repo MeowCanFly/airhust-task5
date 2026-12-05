@@ -24,6 +24,18 @@
 | 图片候选点 2 | 15 | 0 | 0 |
 | 图片候选点 3 | 15 | -2 | 0 |
 
+随机布局的首门门面坐标由地图包通过 ROS 参数发布（2026-12-05，#11 方案 A）：
+
+| 参数 | 类型 | 坐标系 | 设置方 | 含义 |
+| --- | --- | --- | --- | --- |
+| `/mission_layout/seed` | int | - | `mission_spawner` | 实际使用的随机 seed（显式传入或 `seed=-1` 自动生成） |
+| `/mission_layout/gate1_x` | float | `map` | `mission_spawner` | 首门门面 map x（world x + 9.5，转换由地图包完成） |
+| `/mission_layout/gate1_y` | float | `map` | `mission_spawner` | 首门通道中心 map y（world y + 4.0，即 1.5 / 2.5 / 3.5 三条门道之一） |
+
+`mission_control` 在读到上述参数后，把首门观测点取为 `(gate1_x - gate1_observe_offset_x, gate1_y, gate1_observe_z)`；
+读不到参数时使用 `gate1_observe_x/y/z` 固定值，行为与 2026-12-05 之前的版本一致。这些参数是地图包登记的几何目标，
+不是 Gazebo 真值读取通道。
+
 ## 2. 任务 Topic
 
 | Topic | 消息类型 | 发布方 | 订阅方 | 发布规则 |
