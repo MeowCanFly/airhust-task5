@@ -4,7 +4,7 @@
 
 ## 当前基线
 
-- 当前集成基线：`2f96ef7`。
+- 当前集成基线：`27b776b`。
 - 视觉候选分支：`fix/perception_vision-gate2-side-opening`，对应 PR #113。
 - PR #113 包含两项第二门回归：两侧开口统一使用墙段保护，以及连续观测确认后锁定门道。
 - 视觉节点继续遵守 [interfaces.md](../../../docs/interfaces.md)：5 Hz 发布 `/vision/recognitions` 和 `/vision/passage_targets`，不控制飞行状态，不发布 setpoint，不读取 Gazebo 真值参与控制。
@@ -20,7 +20,7 @@
 | #88 | `49b6ca4` | 二维码被 YOLO 误识别为 PAD；拒绝图像边界裁切框直接定位 |
 | #93 | `1926145` | 第二门穿越段近地高度/姿态补检及裁切墙段处理 |
 | #95 | `9ee1a5d` | PAD 进入近边裁切后的受限同类跟踪 |
-| #113 | `bc00269` | 第二门墙段跨开口保护；已确认门道不随后续无关边缘切换 |
+| #113 | `27b776b` | 第二门墙段跨开口保护；已确认门道不随后续无关边缘切换 |
 
 PR #95 修改：
 
@@ -112,6 +112,31 @@ SHA-256：`e9f482b3ce34712dc283b536d5e9471148e028917ae3b0429e8c3ae6e6e37cd4`
 最终原始相机包：[pr113-seed2026-final-raw-camera-20261205.bag](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/pr113-seed2026-final-raw-camera-20261205.bag)，SHA-256 `7c160aa1c5b596d88031da0051685f17043659c4b93bbf20f418264d15e833e7`。
 
 修复前原始相机包：[pr113-seed2026-pre-lane-lock-raw-camera-20261205.bag](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/pr113-seed2026-pre-lane-lock-raw-camera-20261205.bag)，SHA-256 `f8c9dbb08f72d701f77fd9a160d6884fcce4aa52e349f34db8e061a5e9b41cbe`。
+
+### seed 2 首门集成复核
+
+联合修复的 seed 2 原图架次在 `92.851 s` 到达 `DONE`，动态 gate/1 为
+`(8.5916, 2.5)`。视觉侧只读复核结果：
+
+- passage 与 recognition 各 1074 条，序号缺口和重复 header stamp 均为 0，
+  最大发布间隔分别为 0.200、0.233 s。
+- gate/1 共 20 个唯一 visible stamp，最长连续 10，错侧 0，最大中心误差 7.16 cm。
+- 56.161/56.361/56.561 s 在正常搜索点 4 连续三帧看到
+  `(8.56, 2.50, 1.00)`，与相机/位姿时差不超过 24/18 ms；56.600 s 完成中心提交。
+- 对 35–58 s 同图、同 CameraInfo、同位姿回放，116 个时隙中正确 14、错侧 0；
+  102 次原始评分低于 0.52，但搜索截断、漏回调、漏发布和输入缺失均为 0，
+  回调 P95/最大为 104.0/169.4 ms。
+
+该架次没有触发联合修复新增的
+`Gate 1 stable sighting redirects observation to lane ...` 分支，PASS 来自既有
+正常搜索点的三帧确认。因此它证明 combined 版本无回归，不能单独作为途中门道
+提示分支的端到端生效证据。
+
+原始包：[seed2-pr114-pass-raw-camera-20261205.bag](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/seed2-pr114-pass-raw-camera-20261205.bag)，
+SHA-256 `f490edf57d092fa464c1b039045afab7d7852f5619e670308f76a21656b3c5bf`。
+
+逐帧审计与回放附件：[seed2-pr114-pass-visual-audit-20261205.tar.gz](https://github.com/MeowCanFly/airhust-task5/releases/download/m2-sim-data-v1/seed2-pr114-pass-visual-audit-20261205.tar.gz)，
+SHA-256 `9e765d8e0831059c1249dc6cf669c25195b3d0b2f44006bddf0ae29b5590bd3e`。
 
 ### QR/PAD 误报
 
