@@ -124,6 +124,13 @@ class MissionConfig:
     land_stable_duration: float = 1.0
     land_timeout: float = 20.0
     safe_hold_abort_timeout: float = 5.0
+    # SAFE_HOLD recovery debounce: every recovery input must stay clear for
+    # this many seconds before SAFE_HOLD may resume the previous state.
+    # 0.0 keeps the legacy single-tick resume; bringup.launch overrides it to
+    # damp the GATE_CROSS<->SAFE_HOLD flicker oscillation observed on seed
+    # 2026 (issue #11, 2026-12-05): every re-entry re-anchors the hold at the
+    # current drifted pose, so each wasted cycle walks the anchor further.
+    safe_hold_recovery_dwell: float = 0.0
     max_position_jump: float = 1.0
     max_position_speed: float = 5.0
     passage_mode: str = "gate"
@@ -135,7 +142,14 @@ class MissionConfig:
                 continue
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ValueError("%s must be numeric" % name)
-            if not math.isfinite(float(value)) or value <= 0:
+            if not math.isfinite(float(value)):
+                raise ValueError("%s must be finite" % name)
+            if name == "safe_hold_recovery_dwell":
+                # 0.0 disables the debounce (legacy single-tick resume).
+                if value < 0:
+                    raise ValueError(
+                        "%s must be finite and non-negative" % name)
+            elif value <= 0:
                 raise ValueError("%s must be finite and positive" % name)
         if self.passage_mode not in ("gate", "ring"):
             raise ValueError("passage_mode must be 'gate' or 'ring'")
@@ -300,6 +314,10 @@ class MissionStateMachine(object):
         self.resume_state = None
         self.hold_since = None
         self.hold_reason = ""
+        # Timestamp since which every SAFE_HOLD recovery blocker has been
+        # continuously clear; reset whenever any blocker reappears so the
+        # recovery dwell only completes on a stable input window.
+        self.recovery_ready_since = None
         self.offboard_since = None
         self.arming_since = None
         self.abort_reason = ""
@@ -1149,6 +1167,14 @@ class MissionStateMachine(object):
         gate_cleared = self._gate_cleared_in_hold(now)
         blockers = self._recovery_blockers(now, gate_cleared)
         if blockers:
+            self.recovery_ready_since = None
+            return
+        if self.recovery_ready_since is None:
+            self.recovery_ready_since = now
+        if (now - self.recovery_ready_since
+                < self.config.safe_hold_recovery_dwell):
+            # Debounce: hold the anchor until the recovery inputs stay clear
+            # for safe_hold_recovery_dwell seconds.
             return
         if gate_cleared:
             self._finish_gate(
@@ -1318,6 +1344,7 @@ class MissionStateMachine(object):
             self.resume_state = old_state
             self.hold_since = now
             self.hold_reason = reason
+            self.recovery_ready_since = None
         self.state = new_state
         self.state_since = now
         self.state_version += 1
