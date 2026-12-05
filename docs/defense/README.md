@@ -21,9 +21,9 @@
 | 角色 | 必读材料 | 包内代码手册 |
 | --- | --- | --- |
 | 集成 | [集成答辩指南](integration.md) | [mission_control 零基础手册](../../src/mission_control/docs/defense-guide.md) |
-| 视觉 | [视觉答辩摘要](vision.md) | [perception_vision README](../../src/perception_vision/README.md) |
-| 点云 | [点云答辩摘要](pointcloud.md) | [perception_pointcloud README](../../src/perception_pointcloud/README.md) |
-| 避障 | [避障答辩摘要](avoidance.md) | [planning_avoidance README](../../src/planning_avoidance/README.md) |
+| 视觉 | [视觉答辩摘要](vision.md) | [perception_vision 零基础手册](../../src/perception_vision/docs/defense-guide.md) |
+| 点云 | [点云答辩摘要](pointcloud.md) | [perception_pointcloud 零基础手册](../../src/perception_pointcloud/docs/defense-code-guide.md) |
+| 避障 | [避障答辩摘要](avoidance.md) | [planning_avoidance 零基础手册](../../src/planning_avoidance/docs/DEFENSE_AND_CODE_GUIDE.md) |
 
 做证据核对时再读：
 
@@ -32,7 +32,7 @@
 - [集成验证记录](../../src/mission_control/docs/validation.md)；
 - [接口契约](../interfaces.md)。
 
-模块包的最终代码讲解以包内 `README` 指向的“答辩与代码讲解手册”为准；根目录模块摘要用于十分钟演示和交叉提问。
+模块包的最终代码讲解以包内“答辩与代码讲解手册”为准；根目录模块摘要用于十分钟演示和交叉提问。包内的 `final-handoff.md`、`defense-notes.md`、`FINAL_REPORT.md` 作为历史验收与详细数据附录，其顶部会明确标出历史版本。
 
 ## 2. 当前可以统一宣布的结论
 

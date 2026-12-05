@@ -48,12 +48,15 @@
 - [../src/mission_control/docs/defense-guide.md](../src/mission_control/docs/defense-guide.md)：
   集成状态机、ROS 适配、动态首门、安全恢复、逐函数讲解和 12 问答。
 
-各包最终交接材料：
+各包答辩与代码讲解主手册：
 
 - [../src/mission_control/docs/defense-guide.md](../src/mission_control/docs/defense-guide.md)
-- [../src/perception_vision/README.md](../src/perception_vision/README.md)
+- [../src/perception_vision/docs/defense-guide.md](../src/perception_vision/docs/defense-guide.md)
 - [../src/perception_pointcloud/docs/defense-code-guide.md](../src/perception_pointcloud/docs/defense-code-guide.md)
 - [../src/planning_avoidance/docs/DEFENSE_AND_CODE_GUIDE.md](../src/planning_avoidance/docs/DEFENSE_AND_CODE_GUIDE.md)
+
+历史验收与详细数据附录：
+
 - [../src/perception_vision/docs/final-handoff.md](../src/perception_vision/docs/final-handoff.md)
 - [../src/perception_pointcloud/docs/defense-notes.md](../src/perception_pointcloud/docs/defense-notes.md)
 - [../src/planning_avoidance/docs/FINAL_REPORT.md](../src/planning_avoidance/docs/FINAL_REPORT.md)
