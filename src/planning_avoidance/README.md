@@ -208,7 +208,7 @@ bag 仅含原始 `/livox/lidar` 与位姿，**不含** `/pointcloud/obstacles`�
 | ~align_yaw_scan_rate_deg | 20 | 扫描三角轨迹角速度，度/秒；0 关闭 |
 | ~hold_predict_time | 0.3 | SAFE_HOLD 预测锚定刹车时间 s（#108）：锚点=当前位姿+速度×该值，抵消入场动量过冲；0 关闭 |
 | ~hold_predict_max | 0.4 | 预测锚定水平偏移钳位 m（#108） |
-| ~hold_latch_radius | 1.0 | 锚点闩锁半径 m（#108）：同 goal 重入 SAFE_HOLD 且当前位姿距首锚点≤该值时恢复首锚点，止累积走锚；goal 变化清除 |
+| ~hold_latch_radius | 1.0 | 锚点闩锁半径 m（#108）：重入 SAFE_HOLD 时当前目标与位姿距首锚点均≤该值视为同一 passage episode，恢复首锚点止累积走锚；目标远离锚点（换 passage）清除。兼容 mission_control 越窗/恢复重发 goal=当前位姿（#109 评审修复） |
 | ~walls | 见上表 | "xmin,xmax,ymin,ymax[,zmin,zmax];…" |
 | ~bounds | -0.5,16.5,-4,4 | 场地边界 |
 | ~bounds_margin | 0.3 | 边界回复力作用距离 |

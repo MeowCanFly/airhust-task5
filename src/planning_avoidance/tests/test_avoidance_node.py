@@ -607,24 +607,42 @@ class TestPredictiveHoldAnchor(unittest.TestCase):
         self.assertLessEqual(last_sp().position.y - ylast, 0.2 + 1e-6)
 
     def test_anchor_latch_reuses_first_on_reentry(self):
+        # 集成时序（#108 修复）：mission_control 每次 SAFE_HOLD/恢复重发
+        # goal=当前位姿（force bump goal_version），闩锁须按距首锚点匹配存活。
         make_node({"~hold_predict_time": 0.3, "~hold_predict_max": 0.4,
                    "~hold_latch_radius": 1.0})
         feed_goal(7.0, 2.0, 1.2)
         feed_obstacles()
-        self._moving_pose(vy=1.0)
+        ylast = self._moving_pose(vy=1.0)
         feed_state("SAFE_HOLD")
+        feed_goal(5.0, ylast, 1.2)   # 重发 goal=当前位姿
         tick()
         first = (last_sp().position.x, last_sp().position.y)
-        # 离开保持→重入（同 goal），位姿已漂；闩锁恢复首个锚点而非当前位姿。
+        # 离开保持→重入，重发 goal=当前已漂位姿（仍近首锚）；闩锁恢复首锚点。
         feed_state("GATE_CROSS")
         feed_pose(5.0, 2.4, 1.2)
+        feed_goal(5.0, 2.4, 1.2)
         tick()
         feed_state("SAFE_HOLD")
         feed_pose(5.0, 2.5, 1.2)
+        feed_goal(5.0, 2.5, 1.2)
         tick()
         sp = last_sp()
         self.assertAlmostEqual(sp.position.x, first[0], places=6)
         self.assertAlmostEqual(sp.position.y, first[1], places=6)
+
+    def test_latch_cleared_when_goal_far_from_anchor(self):
+        # 换 passage：重发 goal 远离首锚点 → 清除闩锁。
+        node = make_node({"~hold_predict_time": 0.3, "~hold_latch_radius": 1.0})
+        feed_goal(7.0, 2.0, 1.2)
+        feed_obstacles()
+        ylast = self._moving_pose(vy=1.0)
+        feed_state("SAFE_HOLD")
+        feed_goal(5.0, ylast, 1.2)
+        tick()
+        self.assertIsNotNone(node._hold_latch_anchor)
+        feed_goal(12.0, 2.0, 1.2)   # 远新目标（距首锚 >1 m）
+        self.assertIsNone(node._hold_latch_anchor)
 
     def test_latch_cleared_on_new_goal(self):
         node = make_node({"~hold_predict_time": 0.3})
