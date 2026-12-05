@@ -1,5 +1,11 @@
 # perception_pointcloud 答辩材料
 
+> **文档定位：历史验收附录。** 完整、面向零基础队友的讲解以
+> [`defense-code-guide.md`](defense-code-guide.md) 为准。
+>
+> 当前生产代码基线为 `ef1e4fb`，整机候选为 `b8afaae`。
+> 下文 `cdda418` 的三 seed 指标仅作为历史验收数据保留，不代表最新整机候选。
+>
 > 更新日期：2026-12-05。本文是 Markdown 归档，不另生成 Word 或 PDF。
 > 任务书 PDF 仅作为只读依据，接口以 `docs/interfaces.md` 为准。
 
@@ -91,7 +97,7 @@ CustomMsg
 具体实时与 rosbag 指标见上方 README 的“2026-12-01 虚拟机验收”、
 “2026-12-04 seed 42 移动过柱区回归”和“实时 Gazebo 静态验收”。
 
-最终集成候选 `cdda418` 已完成 seed 42、7、2026 三 seed **3/3**；三 seed 均越过柱区，
+历史集成候选 `cdda418` 已完成 seed 42、7、2026 三 seed **3/3**；三 seed 均越过柱区，
 Gazebo 真值几何复核柱体净空均大于 0.59 m。详细证据见
 `src/mission_control/docs/validation.md`。
 
