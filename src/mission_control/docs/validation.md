@@ -420,4 +420,18 @@ ROS/Gazebo），以 CI 与 VM 实飞为准。注意：去抖改变门 2 失锁�
 输入 = mock 单测数据，seed 不适用。`test_state_machine.py` 60/60 通过（新增门 2
 越窗回对齐用例，并扩展门 1 越窗恢复、普通 SAFE_HOLD 恢复和 gate-cleared 去抖回归）；
 `test_evaluation_contract.py` 6/6、Python 3.8 AST、py_compile、`git diff --check`
-通过。**待执行**：CI、VM `catkin_make`，以及 seed 6 与既有三 seed 的整机复飞。
+通过。
+
+VM 同一提交已完成 `catkin_make`，`mission_control` 66/66 测试通过。整机串行结果：
+
+- seed 6：90.15 s DONE，无 SAFE_HOLD/ABORT，动态 gate/1=(9.322, 2.500)。
+- seed 42：64.70 s DONE，动态 gate/1=(8.611, 1.500)。
+- seed 7：105.15 s DONE，动态 gate/1=(9.448, 2.500)。gate/2 在 70.70 s
+  越窗进入 SAFE_HOLD，70.702 s 记录将重对齐 gate/2，79.55 s 回 GATE_ALIGN，
+  83.90 s 重新进入 GATE_CROSS，91.50 s 越门。
+- seed 2026：109.90 s DONE，动态 gate/1=(8.819, 1.500)。两门分别在
+  38.05 s、66.65 s 越窗，均按“重对齐 gate/1 / gate/2”路径恢复，再完成穿越；
+  106.85 s 进入 LAND，109.90 s DONE。
+
+三 seed 录包保存在 VM `~/airhust_data/gate-cross-realign/seed{42,7,2026}-three-*`。
+CI 通过后方可合入；合入后还需在最终 main 上重跑 10-seed 扩展。
