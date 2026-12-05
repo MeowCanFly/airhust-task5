@@ -139,6 +139,39 @@ class PassageDetectorTest(unittest.TestCase):
                     int(expected),
                 )
 
+    def test_second_gate_cannot_switch_side_after_approach_history(self):
+        detector = PassageDetector()
+        frame = np.zeros((32, 32, 3), dtype=np.uint8)
+        intrinsics = [385, 0, 16, 0, 385, 16, 0, 0, 1]
+
+        def detect(stamp, lane, x):
+            def score(centers, *_, **_options):
+                return 0.80 * (
+                    (len(centers) == len(detector.gate_centers[1]))
+                    & np.isclose(centers[:, 0], 11.48)
+                    & np.isclose(centers[:, 1], lane)
+                )
+
+            with patch.object(detector, "gate_scores", side_effect=score):
+                targets = detector.detect(
+                    frame,
+                    intrinsics,
+                    [x, 3.5, 2.0],
+                    [0, 0, 0, 1],
+                    [0, 0, -0.1],
+                    [0, np.pi / 2, 0],
+                    image_stamp=stamp,
+                )
+            return next(
+                (target for target in targets
+                 if target.kind == "gate" and target.index == 2),
+                None,
+            )
+
+        self.assertEqual(detect(10.0, 3.5, 10.9).center[1], 3.5)
+        self.assertEqual(detect(10.2, 3.5, 10.9).center[1], 3.5)
+        self.assertIsNone(detect(10.4, 1.5, 12.4))
+
     def test_center_gate_on_sitl_approach_with_live_pose(self):
         frame = cv2.imread(str(TEST_DIR / "data/passage_gate2_sitl.png"))
         detections = PassageDetector().detect(
