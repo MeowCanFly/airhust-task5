@@ -1,38 +1,13 @@
 # AirHust 第五关综合任务
 
 AirHust 2026 梯队任务第五关的完整 ROS1/catkin 提交。无人机从 H 标起飞，在
-1.2 m 高度稳定悬停 3 s，穿过随机柱区，完成两道门，识别二维码，到与二维码
-类别匹配的地面图片上方降落。
+1.2 m 高度稳定悬停 3 s，穿过随机柱区，完成两道门，识别二维码，到与二维码类别匹配的地面图片上方降落。
 
 任务规则见 [第五关任务书](docs/第五关任务书.pdf)，原始关卡说明见
 [upstream-README](docs/upstream-README.md)，节点接口见
 [docs/interfaces.md](docs/interfaces.md)。
 
-## 提交物完整性
-
-本仓库根目录就是 catkin 工作空间，团队自研源码全部位于 `src/`：
-
-| 交付项 | 位置 | 状态 |
-| --- | --- | --- |
-| 6 个 ROS 包 | `src/` | 均含 `CMakeLists.txt` 和 `package.xml` |
-| 节点、Python 模块、消息定义 | 各包源码目录 | 已提交 |
-| 完整任务 launch | `src/mission_control/launch/bringup.launch` | 已接入全部功能包 |
-| 地图/PX4/MAVROS launch | `src/airhust_complete_mission/launch/mission.launch` | 已提交 |
-| 各模块调试 launch | 各包 `launch/` | 已提交 |
-| 首选视觉模型 | `src/perception_vision/models/pad-yolo26n.onnx` | 已提交并记录 SHA-256 |
-| 接口、构建、测试与评测说明 | 根 `docs/`、各包 `README.md` | 已提交 |
-
-工作空间不包含 `build/`、`devel/`、日志、rosbag 或训练数据。PX4 Autopilot、
-Gazebo、MAVROS 和 Livox ROS1 消息驱动属于标准 VM 外部依赖，仓库提供依赖说明和
-完整构建步骤，但不复制这些上游工程。
-
-首次构建前需要创建 catkin 约定的本地入口，该软链已被 `.gitignore` 忽略：
-
-```bash
-ln -sf /opt/ros/noetic/share/catkin/cmake/toplevel.cmake src/CMakeLists.txt
-```
-
-## 团队分工
+## 一、团队分工
 
 | 成员 | 方向 | 负责内容 | 主要输出 |
 | --- | --- | --- | --- |
@@ -45,7 +20,7 @@ ln -sf /opt/ros/noetic/share/catkin/cmake/toplevel.cmake src/CMakeLists.txt
 `.github/` 和根 `AGENTS.md` 是共享资产。目录负责人见
 [.github/CODEOWNERS](.github/CODEOWNERS)。
 
-## 任务与主要难点
+## 二、任务与主要难点
 
 默认流程：
 
@@ -75,7 +50,7 @@ INIT
 - **接口安全：** 感知、状态机和避障必须只有一个 setpoint 所有者，失效时要统一安全降级。
 - **视觉闭环：** 二维码可能被图片模型误报，必须同时检查类别、候选区、多周期和时效。
 
-## 仓库结构
+## 三、仓库结构
 
 ```text
 airhust-task5/
@@ -122,7 +97,7 @@ airhust-task5/
     └── workflows/ci.yml
 ```
 
-## 系统方案
+## 四、系统方案
 
 ### 总体数据流
 
@@ -227,7 +202,7 @@ Livox CustomMsg
 带本轮 `run_id` 的 `/mission_layout/gate1` 原子参数提供，避免复用 ROS Master 时
 误读上一轮数据。
 
-## 构建与运行
+## 五、构建与运行
 
 标准环境是 Ubuntu 20.04 + ROS Noetic，并需要 PX4 SITL、Gazebo Classic、MAVROS、
 Livox ROS1 underlay、OpenCV、NumPy、pyzbar、Ultralytics 和 ONNX Runtime。
@@ -295,42 +270,3 @@ catkin_test_results
 catkin_make run_tests_perception_vision
 catkin_make run_tests_perception_pointcloud
 ```
-
-## 当前验收与边界
-
-最终整机候选在 seed 42、7、2026 三个动态布局均到 `DONE`，二维码分别为
-`doubao`、`qianwen`、`pangu`；seed 2 原图架次也通过并完成视觉发布链审计。
-动态首门、途中 hint、越窗重新对齐、SAFE_HOLD 恢复去抖和第二门错侧保护均有证据。
-
-公开边界：
-
-- 已完成核心三 seed，不宣称 10/10 seed；
-- 默认主线是两道门，“门 + 环”双项流程未启用；
-- 低空最近柱时 Livox 原生回波可能为 0，点云不能补造障碍；
-- 受控固定偏航、固定高度和全部异常注入场景仍需更多专项实验；
-- Gazebo 真值只用于离线核对，不进入生产决策。
-
-详细记录：
-
-- [最终验收报告](docs/final-acceptance.md)
-- [提交评测就绪度](docs/evaluation-readiness.md)
-- [接口契约](docs/interfaces.md)
-- [集成验证记录](src/mission_control/docs/validation.md)
-- [视觉包](src/perception_vision/README.md)
-- [点云包](src/perception_pointcloud/README.md)
-- [避障包](src/planning_avoidance/README.md)
-- [任务状态机](src/mission_control/README.md)
-
-历史 `cdda418` 的构建、落点和净空数据只作为历史证据，不自动继承到当前代码。
-
-## 协作与扩展
-
-1. 每个功能点使用独立 issue 和短生命周期分支；
-2. 分支命名为 `feat/<包名>-<功能>` 或 `fix/<包名>-<问题>`；
-3. 只修改对应负责人的包，跨包和共享资产先登记 issue；
-4. PR 关联 issue，写明构建、测试和证据等级；
-5. CI 通过后 squash 合并，禁止绕过检查；
-6. 跨组大文件使用 GitHub Release，并记录 commit、seed、topic、时间窗和 SHA-256。
-
-完整工作规则见 [AGENTS.md](AGENTS.md)，任务拆解见
-[docs/task-breakdown.md](docs/task-breakdown.md)。
