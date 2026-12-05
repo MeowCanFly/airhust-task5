@@ -5,8 +5,6 @@
 `scripts/mock_mission_input.py` 仅是 ROS 测试输入与服务 mock，不是生产节点，
 不得与真实 MAVROS/感知发布者同时运行，也不会由生产 bringup 启动。
 第一次阅读代码请先按 `docs/state-machine-guide.md` 的顺序阅读，不必从所有参数开始。
-如果完全不了解 ROS 或状态机，直接按 `docs/defense-guide.md` 从零基础讲解、接口、
-逐状态行为、失败恢复、测试和答辩问答阅读。
 
 ## 接口边界
 

@@ -1,8 +1,5 @@
 # 状态机阅读指南
 
-需要从 ROS 零基础开始学习、按真实函数准备答辩时，先读
-[defense-guide.md](defense-guide.md)。本文件只提供最短代码阅读路线。
-
 ## 先理解两个文件
 
 `scripts/mission_node.py` 是 ROS 翻译层：收 ROS 消息、调用 MAVROS 服务、发布 goal/state。

@@ -11,9 +11,6 @@
 >
 > 当前整机候选：`b8afaae`
 >
-> 完整零基础讲解以
-> [`DEFENSE_AND_CODE_GUIDE.md`](DEFENSE_AND_CODE_GUIDE.md) 为准。
->
 > `cdda418` 仅作为历史验收候选记录，不得引用于当前生产/评测结论。
 >
 > 集成评审/总协调线程：`01a242a4-9d6b-7560-9938-2e3056ef7112`
