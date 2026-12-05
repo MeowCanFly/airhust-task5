@@ -2,10 +2,6 @@
 
 第五关柱体感知包。输入 Livox 原始点云，输出 map 系圆柱障碍物；核心代码、节点、mock 和测试均为 C++。
 
-新手先读 [`docs/defense-code-guide.md`](docs/defense-code-guide.md)：从整机链路、逐阶段数据流、
-源码调用顺序到 5 分钟答辩稿的完整讲解。历史验收附录见
-[`docs/defense-notes.md`](docs/defense-notes.md)。所有文档保持 Markdown 归档。
-
 ## 实现
 
 复用第三关 `07_pipeline.cpp` 的 PCL 处理顺序，不引用或依赖原工作区文件：

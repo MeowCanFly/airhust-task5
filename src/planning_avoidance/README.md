@@ -6,9 +6,6 @@
 最终验收、风险边界和答辩素材见
 [`docs/FINAL_REPORT.md`](docs/FINAL_REPORT.md)（Markdown 归档）。
 
-面向零基础队友的完整链路、源码、公式、参数、问答、五分钟讲稿和演示路径见
-[`docs/DEFENSE_AND_CODE_GUIDE.md`](docs/DEFENSE_AND_CODE_GUIDE.md)。
-
 ## 责任边界（契约 §6 / §7）
 
 负责：APF、场地边界与静态墙体（本包参数）、速度限制、安全悬停、唯一 setpoint 流。

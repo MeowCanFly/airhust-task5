@@ -4,7 +4,7 @@
 
 ## 版本说明
 
-- 当前生产代码基线为 `ef1e4fb`，整机验收候选为 `b8afaae`。完整零基础讲解以[答辩与代码讲解手册](defense-guide.md)为准。
+- 当前生产代码基线为 `ef1e4fb`，整机验收候选为 `b8afaae`。
 - 历史视觉修复 PR #113 从 `fix/perception_vision-gate2-side-opening` 合入，提交为 `27b776b`。
 - PR #113 包含两项第二门回归：两侧开口统一使用墙段保护，以及连续观测确认后锁定门道。
 - 视觉节点继续遵守 [interfaces.md](../../../docs/interfaces.md)：5 Hz 发布 `/vision/recognitions` 和 `/vision/passage_targets`，不控制飞行状态，不发布 setpoint，不读取 Gazebo 真值参与控制。
